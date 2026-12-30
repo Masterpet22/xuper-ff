@@ -25,20 +25,22 @@ Este documento recopila las recomendaciones técnicas y funcionales identificada
 
 ---
 
-## 2. Experiencia de usuario (UX) y mando de Fire TV
+## 2. Experiencia de usuario (UX) y mando de Fire TV ✅ Completado
 
-1. **Soporte para teclas multimedia dedicadas del mando**
-   * Mapear explícitamente `KEYCODE_MEDIA_PLAY_PAUSE`, `KEYCODE_MEDIA_FAST_FORWARD`, `KEYCODE_MEDIA_REWIND` y `KEYCODE_INFO` en `src/Panels.java` y `player/com/xupertv/plus/tv/FastTV.smali` para aprovechar todos los botones físicos del control remoto de Fire TV.
+*Implementado y verificado en la rama `interfaz_mando` (incluyendo compilación y verificación del APK de pruebas `com.xupertv.ffpr.tv` v`2.2p2`, `versionCode 21`).*
 
-2. **Gestión más completa en Descargas y Multivista**
-   * **Descargas (`src/Panels.java`)**: añadir acciones para cancelar o reintentar una descarga con error y mostrar un listado de descargas completadas para reproducirlas directamente.
-   * **Multivista (`src/Panels.java`)**: ofrecer un acceso directo en el HUD para cambiar el canal de la pantalla 1 o 2 sin tener que cerrar por completo el modo dual.
+- [x] **1. Soporte para teclas multimedia dedicadas del mando**
+   * Mapeados `KEYCODE_MEDIA_PLAY_PAUSE`, `KEYCODE_MEDIA_PLAY`, `KEYCODE_MEDIA_PAUSE`, `KEYCODE_MEDIA_FAST_FORWARD`, `KEYCODE_MEDIA_REWIND` y `KEYCODE_INFO` en `src/Panels.java` y `player/com/xupertv/plus/tv/FastTV.smali`.
 
-3. **Búsqueda más ágil en TV**
-   * Añadir historial de búsquedas recientes o integración opcional con el teclado/dictado por voz del sistema en `ui/com/xupertv/plus/tv/Cinema.smali` como alternativa al teclado alfabético lineal en pantalla.
+- [x] **2. Gestión más completa en Descargas y Multivista**
+   * **Descargas (`src/Panels.java` + `src/Api.java`)**: añadidos controles D-pad para cancelar (`download-cancel`), reintentar (`probeDownload`), limpiar error, actualizar estado (`download-status`) y listar/reproducir archivos completados de `XuperTV/Downloads` mediante `native-playback`.
+   * **Multivista (`src/Panels.java`)**: añadido el 4.º botón **Cambiar canal** en el HUD con selector superpuesto (`drawMultiPicker`) de canales recientes y favoritos de TV en vivo para sintonizar Pantalla 1 o Pantalla 2 mediante `tuneMultiSlot()` sin salir del modo dual.
 
-4. **Exportación e importación de configuración entre versiones**
-   * Dado que las compilaciones experimentales cambian el identificador de paquete (`com.xupertv.ff22.tv`) y la firma, no migran datos automáticamente desde la versión 2.1. Una utilidad para exportar/importar preferencias, favoritos e historial a un archivo JSON local evitaría perder la configuración al actualizar.
+- [x] **3. Búsqueda más ágil en TV**
+   * Implementado `src/SearchHistory.java` (últimas 8 búsquedas en `SharedPreferences("ff_ui")`) e integrado en la pantalla `Buscar` mediante `src/Panels.java` (sin editar `Cinema.smali`), junto al botón **"Teclado / Voz del sistema"** compatible con el teclado y dictado por voz de Fire TV.
+
+- [x] **4. Exportación e importación de configuración entre versiones**
+   * Implementado `src/Backup.java` y el submenú **Ajustes → Respaldo de datos** en `src/Panels.java` para exportar e importar preferencias de `ff_ui`, ajustes de reproducción, favoritos e historial de búsqueda en formato JSON versionado (`schemaVersion: 1`).
 
 ---
 
