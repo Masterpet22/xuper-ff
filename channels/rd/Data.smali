@@ -1,4 +1,4 @@
-.class Lrd/Data;
+.class public Lrd/Data;
 .super Ljava/lang/Object;
 .source "Data.java"
 
@@ -13,7 +13,7 @@
     return-void
 .end method
 
-.method static list()[[Ljava/lang/String;
+.method public static list()[[Ljava/lang/String;
     .locals 174
 
     .line 1

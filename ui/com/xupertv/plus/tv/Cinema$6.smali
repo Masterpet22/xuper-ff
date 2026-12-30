@@ -49,7 +49,17 @@
 
     .line 450
     :try_start_0
-    invoke-static {}, Lcom/xupertv/plus/tv/Guide;->download()Lcom/xupertv/plus/tv/Guide;
+    iget-object v0, p0, Lcom/xupertv/plus/tv/Cinema$6;->this$0:Lcom/xupertv/plus/tv/Cinema;
+
+    invoke-virtual {v0}, Lcom/xupertv/plus/tv/Cinema;->getContext()Landroid/content/Context;
+
+    move-result-object v0
+
+    invoke-virtual {v0}, Landroid/content/Context;->getCacheDir()Ljava/io/File;
+
+    move-result-object v0
+
+    invoke-static {v0}, Lcom/xupertv/plus/tv/Guide;->download(Ljava/io/File;)Lcom/xupertv/plus/tv/Guide;
 
     move-result-object v0
     :try_end_0
