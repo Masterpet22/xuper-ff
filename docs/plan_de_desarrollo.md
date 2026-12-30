@@ -1,75 +1,91 @@
-# Informe de pruebas en Fire TV — APK 2.2p3 → 2.2p4
+# Plan de desarrollo — Recomendación 1: Comodidad con el mando en reproducción
 
-**Fecha:** 2026-12-30
-**Dispositivo:** Fire TV (modelo AFTSSS, IP `10.0.0.56:5555`)
-**Paquete probado:** `com.xupertv.ffpr.tv`
-**Versión inicial:** `2.2p3` (`versionCode 22`)
-**Versión corregida y verificada:** `2.2p4` (`versionCode 23`, actualización en sitio con `adb install -r` sin desinstalar ni borrar datos)
-**SHA-256 (`2.2p4`):** `267f4b02eca9901ce351eafbce51e041dcddd3312f20a9db096e96c43ff15730`
-**Método:** ADB por Wi-Fi; navegación emulada con `adb shell input keyevent`, capturas `screencap` y trazas `logcat -v threadtime`.
+**Objetivo:** implementar las 3 mejoras del Punto 1 de [`mejoras_propuestas.md`](mejoras_propuestas.md) enfocadas en el uso diario en Fire TV (`AFTSSS`), trabajando en Java 8 dentro de `src/` sin duplicar clases multi-DEX, sin bloquear el hilo UI y respetando [`reglas_de_desarrollo.md`](reglas_de_desarrollo.md) y [`reglas_de_compilación.md`](reglas_de_compilación.md).
 
-## Resultados (verificados en `2.2p4`)
+**Rama de trabajo sugerida:** `comodidad_mando` (creada desde `main`, sin tocar `main` hasta validar en Fire TV físico).
+**Canal de validación:** `pruebas` (`com.xupertv.ffpr.tv`, `2.2p5`, `versionCode 24`).
 
-| Prueba | Resultado | Evidencia |
-| --- | --- | --- |
-| Actualización en sitio (`2.2p3` → `2.2p4`) | **OK** | `adb install -r` completado con `Success`; se conservaron historial reciente, progreso de reproducción y ajustes. |
-| Inicio de la app y navegación D-pad | **OK** | `MainActivity` abrió y la navegación entre Inicio, Detalle, Reproducción, TV en vivo y Ajustes funcionó sin cierres. |
-| «Ir al minuto» tras >50 s de reproducción (ExoPlayer) | **OK** | Dos saltos consecutivos en *El Grinch* (`00:10:18` → `00:14:28` y `00:14:38` → `00:19:48`) renderizaron el primer cuadro en **1.20 s** y **0.84 s** respectivamente, en el punto exacto, sin pantalla negra de ~10 s ni fallback a VLC. |
-| TV en vivo en modo Fluido (ExoPlayer) | **OK** | *RD: FF A7 TV* (3 ciclos apertura/salida) + *Adoram TV*: video fluido y **0** errores de superficie/decodificador/fatales. |
-| TV en vivo y VOD HEVC en modo Compatible (LibVLC) | **OK** | *El Grinch* (HEVC) y *RD: FF A7 TV* (×3) + *Adoram TV* bajo LibVLC (`VLC_LINES=17` y `VLC_LINES=77`): **0** errores de `unknown buffer`, `queueBuffer failed -22`, `Codec reported err 0xffffffea`, `EGL_BAD_ALLOC`, `cannot create EGL window surface`, `AMediaCodec` ni `BufferQueueProducer`. |
-| Errores fatales / ANR | **No observados** | Sin `FATAL EXCEPTION`, ANR ni `OutOfMemoryError` durante toda la sesión. |
+---
 
-## Incidencias y resoluciones
+## Fase 1 — Auditoría de eventos de mando y contratos del reproductor (`src/Api.java` y `src/PlayerControls.java`)
 
-### 1. ADB inicialmente no autorizado — resuelto
+- [ ] **1.1. Verificar flujo de teclas durante reproducción en `Cinema.smali` y `Panels.java`**
+  - Confirmar qué teclas intercepta `Cinema.smali` cuando el reproductor está activo y el HUD de `Panels` está oculto (`KEYCODE_CHANNEL_UP`, `KEYCODE_CHANNEL_DOWN`, `KEYCODE_DPAD_UP`, `KEYCODE_DPAD_DOWN`, `KEYCODE_MENU`, `KEYCODE_INFO`), para evitar conflictos con los controles propios de la vista clásica o del reproductor base.
+  - Verificar en `NativeTvController.smali` y `TvItem.smali` las firmas exactas y visibilidad de:
+    - `getEpisodes()`, `play(TvItem, boolean, boolean)`, `getNextSeconds()`, `getLivePreviewItem()`, `recentLiveChannels()`, `favorites(String)` y `lastLiveChannel()`.
+    - `TvItem.getKind()`, `TvItem.getKey()`, `TvItem.getName()`, `TvItem.getSeason()`, `TvItem.getEpisode()` (o equivalente disponible).
+- [ ] **1.2. Exponer firmas verificadas en `src/Api.java`**
+  - Declarar en `src/Api.java` únicamente las firmas públicas/no privadas necesarias (todas validadas luego por `tests/check.py`).
+- [ ] **1.3. Crear módulo puro y testeable `src/PlayerControls.java`**
+  - Encapsular la lógica pura (sin dependencias pesadas de UI) para:
+    - Resolver canal siguiente/anterior en una lista ordenada sin duplicados (circular o acotada) para el zapping.
+    - Resolver el siguiente episodio a partir de `getPlayer()` + `getEpisodes()` y calcular si debe mostrarse el aviso de fin de episodio (p. ej. últimos 45 s o ≥ 93 % en episodios de ≥ 5 min, cuando exista siguiente episodio).
+    - Gestionar el estado del menú rápido (etiquetas y ciclos de Calidad `Automática`/`720p` y Modo de vídeo `Fluido`/`Compatible`).
+  - Registrar `PlayerControls*.class` en `build.sh` (`d8`).
 
-**Síntoma:** el primer `adb connect` devolvió `unauthorized` y el dispositivo no permitía ejecutar pruebas.
+---
 
-**Resolución aplicada:** se aceptó en el Fire TV el aviso de autorización de depuración ADB. Después, `adb devices` mostró el dispositivo como `device` y se pudo continuar. No requirió cambios en la app.
+## Fase 2 — Zapping rápido en TV en vivo + mini-banner EPG (`src/Panels.java`)
 
-### 2. Errores de superficie/decodificador al salir de reproducción con LibVLC — resuelto y verificado en `2.2p4`
+- [ ] **2.1. Construir lista de canales para zapping**
+  - Reutilizar y ampliar la fuente de canales en vivo disponibles (`recentLiveChannels()`, `favorites("live")` y canales RD cargados desde `rd.Feeds` / `rd.Data`) evitando duplicados por clave (`getKey()`).
+  - Mantener la lista en memoria acotada durante la sesión de TV en vivo y localizar el índice del canal actualmente sintonizado (`c.getPlayer()`).
+- [ ] **2.2. Capturar teclas de zapping sin salir del video**
+  - Soportar `KEYCODE_CHANNEL_UP` (166) y `KEYCODE_CHANNEL_DOWN` (167) siempre en reproducción de TV en vivo (no Multivista).
+  - Soportar `KEYCODE_DPAD_UP` y `KEYCODE_DPAD_DOWN` cuando el reproductor esté en TV en vivo con el HUD oculto (`!p.hud`), aplicando *debounce* breve (~250 ms) para evitar cambiar de canal por accidente o saturar el decodificador al pulsar rápido.
+  - Sintonizar el nuevo canal mediante `c.play(nextChannel, false, false)` (aprovechando el cierre limpio de `PlayerFix`).
+- [ ] **2.3. Mini-banner temporal con información EPG**
+  - Al cambiar de canal (o pulsar `KEYCODE_INFO`), mostrar durante ~3.5 s un mini-banner inferior discreto sin bloquear el video con:
+    - Nombre del canal y posición en la lista (p. ej. `3 / 24`).
+    - Programa actual y horario consultados desde `Guide.now(...)` (si hay guía disponible; degradando limpiamente si no hay EPG).
+    - Indicación breve `↑ ↓ Cambiar canal · Menú Opciones`.
+  - Cero asignaciones de objetos (`Paint`, `RectF`, `SimpleDateFormat`) dentro del dibujo.
 
-**Causa raíz identificada:**
-- En `MainActivity$NativeSlot.releasePlayers()`, al cerrar un reproductor **LibVLC**, el hilo UI llamaba a `vlcPlayer.detachViews()` y luego a `root.removeView(viewport)` (destruyendo inmediatamente la `Surface` nativa del `SurfaceView`) **antes** de ejecutar `vlcPlayer.stop()` de forma asíncrona en `decoderCleanup`.
-- Durante esos milisegundos, `OMX.MTK.VIDEO.DECODER.HEVC`/`AVC` seguía intentando devolver/encolar buffers en la superficie destruida, provocando `getSlotFromBufferLocked: unknown buffer`, `queueBuffer failed in onOutputBufferDrained: -22`, `Codec reported err 0xffffffea`, `AMediaCodec.dequeueInputBuffer failed`, `SurfaceUtils: Failed to disconnect from surface ... err -19` y `EGL_BAD_ALLOC` / `cannot create EGL window surface`.
-- Reproducido en `2.2p3` en el Fire TV (`00:32:07.969` en Logcat).
+---
 
-**Corrección aplicada:**
-- Se creó [`src/PlayerFix.java`](../src/PlayerFix.java) con `PlayerFix.releaseVlc(...)` y se integró mediante el parche reproducible [`scripts/patch_native_slot.py`](../scripts/patch_native_slot.py) desde [`build.sh`](../build.sh):
-  1. En el hilo UI: desvincula el listener, silencia (`setVolume(0)`), pausa (`pause()`) y oculta el `viewport` fuera de pantalla (`translationX = -10000`, `alpha = 0`) sin destruir todavía la `Surface` ni bloquear la UI.
-  2. En `decoderCleanup`: ejecuta primero `vlcPlayer.stop()` mientras la `Surface` sigue válida para que MediaCodec drene y desconecte limpiamente.
-  3. Después de `stop()`: publica en `host.ui` `detachViews()` y `removeView(viewport)` (con espera acotada de 600 ms en el hilo secundario) y finalmente libera `MediaPlayer`, `Media` y `LibVLC`.
-- Se añadieron pruebas unitarias en [`tests/unit_perf.py`](../tests/unit_perf.py) que validan el orden estricto `pause → stop → detachViews → removeView → release`.
+## Fase 3 — Menú rápido dentro del reproductor (`src/Panels.java`)
 
-**Verificación en Fire TV (`2.2p4`):**
-- *El Grinch* (HEVC) en modo Compatible (LibVLC) → Atrás: cierre completo en `136 ms` con **0 errores** de superficie/MediaCodec/EGL.
-- TV en vivo (*RD: FF A7 TV* × 3 + *Adoram TV*) en modo Fluido y en modo Compatible (LibVLC): **0 errores** de superficie/MediaCodec/EGL.
+- [ ] **3.1. Ampliar el HUD del reproductor individual (abierto con `Menú` o `Info`)**
+  - Mantener las acciones existentes (`Pausar/Reanudar`, `Audio`, `Subtítulos`) y añadir controles accesibles con D-pad `←` / `→` + `OK`:
+    - **Calidad (`Auto` / `720p`):** alterna entre `maxHeight = Integer.MAX_VALUE` y `maxHeight = 720` mediante `host.dispatch("native-quality", payload)` en hilo secundario, reflejando el estado activo en el botón.
+    - **Vídeo (`Fluido` / `Compatible`):** alterna `c.setting("renderMode", "compatible" | "smooth")` y, si el usuario está reproduciendo, reinicia limpiamente el stream en la misma posición (`slot.position()`) en hilo secundario sin tener que salir a *Ajustes*.
+  - Ajustar el ancho/distribución de botones en 1280×720 para que todos quepan con foco visible, buen contraste y sin solaparse tanto en modo normal como en *Modo ligero*.
+- [ ] **3.2. Protecciones de estabilidad y rendimiento**
+  - Evitar llamadas repetidas si ya hay un cambio de calidad/motor en curso.
+  - Mantener la invalidación bajo demanda (`hudState()` + `hudSig`) incluyendo el estado de calidad y modo de vídeo para no redibujar en vacío.
 
-### 3. Pantalla negra momentánea (~10 s) después de «Ir al minuto» — resuelto y verificado en `2.2p4`
+---
 
-**Causa raíz identificada:**
-1. **Temporizador erróneo en `MainActivity$NativeSlot.recover()`:** para detectar bloqueos en estado `"connecting"` o `"buffering"`, comparaba `now - started` (tiempo total desde el inicio de la película o canal) en lugar de `now - lastAt` (tiempo desde el último cuadro/actividad).
-   - Al superar **45 s** de reproducción en VOD (`buffer 10 s + 35 s`, exactamente como en el `00:00:46` del reporte inicial) o **18 s** en TV en vivo, cualquier seek («Ir al minuto», `+10 s`, `-10 s`) que pusiera a ExoPlayer brevemente en `"buffering"` hacía que `recover()` matara a ExoPlayer en `< 600 ms` y disparara `fallback()` hacia LibVLC, causando la pantalla negra de ~10 s.
-2. **Pérdida de `seekTarget` en `fallback()`:** al dispararse `fallback()` durante un seek pendiente, guardaba `position()` (posición anterior) en lugar de `seekTarget`, reiniciando el video fuera del minuto elegido.
-3. **`lastAt` obsoleto al reanudar/buscar y contención de `FilmStrip`:** `pause(false)` y `queueSeek(double)` no refrescaban `lastAt`, `queueSeek` no invocaba `vlcPlayer.setTime()` de inmediato en modo LibVLC y `FastTV` no cancelaba `FilmStrip` al entrar en el selector «Ir al minuto».
+## Fase 4 — Botón «Siguiente episodio» y aviso en series (`src/Panels.java`)
 
-**Corrección aplicada:**
-- En [`scripts/patch_native_slot.py`](../scripts/patch_native_slot.py) y [`src/PlayerFix.java`](../src/PlayerFix.java):
-  - `recover()` ahora mide el tiempo de `"connecting"`/`"buffering"` contra `lastAt` tanto en VOD como en TV en vivo.
-  - `pause(false)` y `queueSeek(double)` refrescan `lastAt = System.currentTimeMillis()`.
-  - `queueSeek(double)` delega a `PlayerFix.seekVlc(...)` para aplicar `setTime()` inmediato cuando LibVLC ya es buscable.
-  - `fallback()` usa `PlayerFix.fallbackPosition(this)` para preservar `seekTarget` si existía un seek pendiente.
-- En [`src/FastTV.java`](../src/FastTV.java): al entrar en modo `editing` («Ir al minuto»), detiene `FilmStrip.stop(this)` de inmediato para evitar contención de red/CPU con FFmpeg.
+- [ ] **4.1. Detección de siguiente episodio**
+  - Cuando `c.getPlayer()` corresponda a un episodio de serie y `PlayerControls.nextEpisode(player, c.getEpisodes())` devuelva el siguiente capítulo válido:
+    - Mostrar el botón **«Siguiente ep.»** en el HUD del reproductor individual.
+    - Al pulsar `OK`, reproducirlo directamente con `c.play(nextEp, false, false)` cerrando el HUD limpiamente.
+- [ ] **4.2. Aviso discreto al acercarse el final del episodio**
+  - Cuando falten `<= 45 s` (en capítulos con `duration >= 300 s`), el reproductor esté en estado `"playing"` y el HUD esté oculto:
+    - Mostrar en la esquina inferior derecha una tarjeta compacta: **«Siguiente: <título/SxxExx> · OK Reproducir · Atrás Ocultar»**.
+    - Permitir lanzar inmediatamente el siguiente episodio con `OK` o descartar el aviso con `Atrás` (guardando que ya se descartó para ese episodio para no volver a molestarlo).
+  - Respetar la preferencia `autoplay` si el reproductor base ya está mostrando su propia cuenta regresiva (`c.getNextSeconds() > 0`) para evitar mostrar dos avisos simultáneos.
 
-**Verificación en Fire TV (`2.2p4`):**
-- Reproducción de *El Grinch* > 50 s (superando el antiguo umbral de 45 s) seguida de dos saltos con «Ir al minuto»:
-  - Salto 1 (`00:10:18` → `00:14:28`): primer cuadro renderizado en **1.20 s** (`pts` exacto en `00:14:28`), HUD confirmó `14:33 / -1:30:22`.
-  - Salto 2 (`00:14:38` → `00:19:48`): primer cuadro renderizado en **0.84 s** (`pts` exacto en `00:19:48`).
-- ExoPlayer permaneció activo sin `Release` ni `fallback` a VLC.
+---
 
-## Datos de prueba y cierre
+## Fase 5 — Pruebas automatizadas, compilación `2.2p5` y verificación en Fire TV
 
-- Se restauró el ajuste **Vídeo · Fluido** tras la prueba directa en modo Compatible (LibVLC), dejando la configuración original intacta.
-- Se conservó el paquete `com.xupertv.ffpr.tv` actualizado a `2.2p4` (`versionCode 23`) sin borrar datos de usuario.
-- Se eliminó el archivo temporal `/data/local/tmp/scr.png` y se detuvo la app con `am force-stop com.xupertv.ffpr.tv`.
-- Para cerrar la sesión de pruebas, desactivar **Depuración ADB** en las opciones de desarrollador del Fire TV.
+- [ ] **5.1. Ampliar pruebas automatizadas**
+  - Añadir pruebas unitarias en `tests/unit_perf.py` cubriendo:
+    - Navegación circular de zapping (`next`/`prev`, lista vacía, canal único, deduplicación).
+    - Navegación D-pad del HUD ampliado (Calidad, Modo de vídeo, Audio, Subtítulos, Siguiente episodio) y descarte del aviso de fin de episodio.
+    - Detección de siguiente episodio (episodio intermedio, último episodio de temporada/serie, duraciones cortas sin falso aviso).
+    - Verificación de bytecode (`javap`) sin asignaciones evitables en métodos de dibujo.
+  - Verificar `tests/check.py`, `tests/navigation.py`, `tests/unit_perf.py` y `scripts/check_rd_streams.py`.
+- [ ] **5.2. Compilar y firmar APK de pruebas (`2.2p5`, `versionCode 24`)**
+  - Ejecutar `build.sh` con `BUILD_FLAVOR=pruebas`, `VERSION_NAME=2.2p5`, `VERSION_CODE=24` y `keystore-pruebas.jks`.
+  - Verificar firma (`apksigner verify`), alineación (`zipalign -c`) e identidad de paquete (`com.xupertv.ffpr.tv`).
+- [ ] **5.3. Validación en Fire TV físico (`10.0.0.56:5555`)**
+  - Actualizar en sitio con `adb install -r` sin desinstalar ni borrar datos.
+  - Probar en el Fire TV:
+    - Zapping consecutivo en TV en vivo (al menos 3 cambios con `CH+`/`CH-` y `↑`/`↓`) + mini-banner EPG y verificar en `logcat` **0 errores** de superficie/MediaCodec.
+    - Menú rápido en película/serie: alternar Calidad (`720p` ↔ `Auto`), abrir Audio/Subtítulos y cambiar `Fluido` ↔ `Compatible` en caliente conservando la posición.
+    - Botón «Siguiente episodio» y aviso cerca del final en una serie (p. ej. *Ley y orden* ya presente en «Continuar viendo»).
+    - Comprobar ausencia de `FATAL EXCEPTION`, ANR y estabilidad de memoria.
