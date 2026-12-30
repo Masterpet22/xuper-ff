@@ -16,7 +16,11 @@ public final class Panels {
     static final Map<Cinema,Panels> states=new WeakHashMap<>();
     static Panels of(Cinema v){
         Panels p=states.get(v);
-        if(p==null){p=new Panels();states.put(v,p);}
+        if(p==null){
+            p=new Panels();states.put(v,p);
+            android.content.Context ctx=v.getContext();
+            if(ctx!=null){java.io.File dir=ctx.getCacheDir();rd.Feeds.init(dir);Guide.init(dir);}
+        }
         return p;
     }
     static String route(String tab){
@@ -31,12 +35,21 @@ public final class Panels {
         return String.format(Locale.US,"%d:%02d:%02d",s/3600,s/60%60,s%60);
     }
     String page="",playing="",sheet="";
-    int sub,index,filter,action,signature;
+    int sub,index,filter,action,signature,hudSig;
     boolean group,delete,football,hud,details;
     long until,lastKey;
     Object source;
     List<JSONObject> entries=Collections.emptyList();
     List<TvItem> series=Collections.emptyList();
+    final java.text.SimpleDateFormat sportDate=new java.text.SimpleDateFormat("EEE d MMM · HH:mm",new Locale("es"));
+    final Date sportTime=new Date();
+    static int hudState(NativeTvController c){
+        if(c.getMultiActive()){
+            TvItem a=c.getMultiSlot0(),b=c.getMultiSlot1();
+            return Objects.hash(true,c.getMultiAudioSlot(),a==null?"":a.getKey(),b==null?"":b.getKey());
+        }
+        return Objects.hash(false,(int)Math.max(0,c.getPlaybackPosition()),(int)Math.max(0,c.getPlaybackDuration()),c.getPlaybackState());
+    }
     static void multi(Cinema v){v.filter=v.group;v.r=0;v.c.openMultiScreen(v.item());}
     static void details(Cinema v){Panels p=of(v);p.details=true;p.index=0;v.invalidate();}
     static void update(Cinema v){
@@ -46,10 +59,15 @@ public final class Panels {
         NativeTvController c=v.c;
         long now=SystemClock.uptimeMillis();
         TvItem t=c.getPlayer();
-        String id=c.getMultiActive()?"multi":t==null?"":t.getKey();
-        if(!playing.equals(id)){playing=id;hud=false;until=id.isEmpty()?0:now+2800;v.invalidate();}
-        if(until!=0&&now>=until){hud=false;until=0;v.invalidate();}
-        if(hud)v.invalidate();
+        String key=t==null?null:t.getKey();
+        String id=c.getMultiActive()?"multi":key==null?"":key;
+        if(!playing.equals(id)){playing=id;hud=false;hudSig=0;until=id.isEmpty()?0:now+2800;v.invalidate();}
+        if(until!=0&&now>=until){hud=false;hudSig=0;until=0;v.invalidate();}
+        if(hud){
+            int sig=hudState(c);
+            if(sig!=hudSig){hudSig=sig;v.invalidate();}
+        }else hudSig=0;
+        if(details&&c.getDetail()==null){details=false;index=0;v.invalidate();}
         String dialog=v.paused&&!v.classic&&id.isEmpty()&&c.getTrailerId().isEmpty()?c.getModal():"";
         if(!dialog.equals(sheet)){
             sheet=dialog;boolean active=!dialog.isEmpty();
@@ -92,9 +110,13 @@ public final class Panels {
         return j.optString("teamAName","Partido")+"   "+j.optString("teamBName");
     }
     String[] menu(Cinema v){
-        if(details)return new String[]{v.c.getDetail().getKind().equals("series")?"Episodio al azar":"Descargar película",trailer(v.c).isEmpty()?"Tráiler no disponible":"Ver tráiler","Volver"};
+        if(details){
+            TvItem d=v.c.getDetail();
+            boolean isSeries=d!=null&&"series".equals(d.getKind());
+            return new String[]{isSeries?"Episodio al azar":"Descargar película",trailer(v.c).isEmpty()?"Tráiler no disponible":"Ver tráiler","Volver"};
+        }
         if(page.equals("more"))return MORE;
-        JSONObject pref=v.c.getPrefs();
+        JSONObject pref=v.c.getPrefs();if(pref==null)pref=new JSONObject();
         switch(sub){
             case 1:return new String[]{"Vídeo   ·   "+("compatible".equals(pref.optString("renderMode"))?"Compatible":"Fluido"),"Autoplay   ·   "+on(pref.optBoolean("autoplay",true)),"Subtítulos   ·   "+on(!pref.optBoolean("subtitlesOff",true)),"Búfer de reproducción","Volver"};
             case 2:return new String[]{"Activar o desactivar","Cambiar PIN","Categorías protegidas","Canales protegidos","Volver"};
@@ -104,7 +126,8 @@ public final class Panels {
     }
     static String on(boolean val){return val?"Activado":"Desactivado";}
     String trailer(NativeTvController c){
-        JSONArray a=c.getMetadata().optJSONArray("trailers");
+        JSONObject meta=c.getMetadata();
+        JSONArray a=meta==null?null:meta.optJSONArray("trailers");
         if(a!=null)for(int i=0;i<a.length();i++){JSONObject j=a.optJSONObject(i);if(j!=null&&!j.optString("url").isEmpty())return j.optString("url");}
         return "";
     }
@@ -112,8 +135,10 @@ public final class Panels {
         NativeTvController c=v.c;int i=index;
         if(details){
             TvItem d=c.getDetail();
-            if(i==0){if("series".equals(d.getKind()))c.playRandomEpisodeOfSeries(d);else c.probeDownload(d);}
-            if(i==1&&!trailer(c).isEmpty())c.trailer(trailer(c));
+            if(d!=null){
+                if(i==0){if("series".equals(d.getKind()))c.playRandomEpisodeOfSeries(d);else c.probeDownload(d);}
+                if(i==1&&!trailer(c).isEmpty())c.trailer(trailer(c));
+            }
             details=false;index=0;return;
         }
         if(page.equals("more")){
@@ -123,7 +148,7 @@ public final class Panels {
             else c.navigate(new String[]{"","","","recordings","downloads","random","","settings"}[i]);
             return;
         }
-        JSONObject pref=c.getPrefs();
+        JSONObject pref=c.getPrefs();if(pref==null)pref=new JSONObject();
         if(sub==1){
             if(i==0)c.setting("renderMode","compatible".equals(pref.optString("renderMode"))?"smooth":"compatible");
             if(i==1)c.setting("autoplay",!pref.optBoolean("autoplay",true));
@@ -169,7 +194,7 @@ public final class Panels {
                 else c.setModal(p.action==1?"audio":"subtitle");
                 p.hud=false;
             }else p.action=clamp(p.action+dx,3);
-            if(!p.hud)p.until=0;
+            if(!p.hud){p.until=0;p.hudSig=0;}else p.hudSig=hudState(c);
         }else if(back){
             if(p.details||p.sub!=0){p.details=false;p.sub=p.index=0;}
             else if(p.group){p.group=false;p.index=0;p.source=null;p.sports(c);}
@@ -211,6 +236,7 @@ public final class Panels {
     static boolean draw(Cinema v,Canvas canvas){
         if(v.classic)return false;
         Panels p=of(v);
+        if(p.details&&v.c.getDetail()==null){p.details=false;p.index=0;}
         boolean media=p.until>SystemClock.uptimeMillis()&&v.c.getModal().isEmpty()&&(v.c.getPlayer()!=null||v.c.getMultiActive());
         if(!media&&p.sheet.isEmpty()&&(v.paused||!v.page.equals(p.page)||!p.options()&&route(v.page).isEmpty()))return false;
         int n=canvas.save();v.g=canvas;
@@ -239,10 +265,13 @@ public final class Panels {
         v.fade(0,0,1280,175,0xf5000000,0,true);v.brand();
         if(dual){
             TvItem a=c.getMultiSlot0(),b=c.getMultiSlot1();
-            v.text(a==null?"Pantalla 1":a.getName(),45,102,23,WHITE,540,true);
-            v.text(b==null?"Pantalla 2":b.getName(),682,102,23,WHITE,540,true);
+            v.text(a==null||a.getName()==null?"Pantalla 1":a.getName(),45,102,23,WHITE,540,true);
+            v.text(b==null||b.getName()==null?"Pantalla 2":b.getName(),682,102,23,WHITE,540,true);
             v.box(c.getMultiAudioSlot()==0?45:682,115,90,4,RED,1);
-        }else v.text(c.getPlayer().getName(),245,50,24,WHITE,736,true);
+        }else{
+            TvItem pItem=c.getPlayer();
+            v.text(pItem==null||pItem.getName()==null?"":pItem.getName(),245,50,24,WHITE,736,true);
+        }
         v.text("Menú   ·   Controles",1010,49,18,DIM,245,false);
         if(!hud)return;
         v.fade(0,416,1280,304,0,0xff000000,true);
@@ -261,7 +290,9 @@ public final class Panels {
         v.fade(370,0,910,720,0x00070707,0xff281117,false);
         v.text(section,96,135,43,WHITE,920,true);
         for(int i=0;i<names.length;i++)v.button(names[i],96,180+i*59,440,pos==i);
-        v.box(600,208,5,53,RED,2);v.text(details?v.c.getDetail().getName():names[pos],628,246,29,WHITE,580,true);
+        TvItem d=details?v.c.getDetail():null;
+        String heading=details?(d==null||d.getName()==null?"":d.getName()):names[pos];
+        v.box(600,208,5,53,RED,2);v.text(heading,628,246,29,WHITE,580,true);
         String help=details?"Elige una acción o pulsa Atrás para volver a la ficha.":more?HELP[pos]:sub==1?"Configura el vídeo, los subtítulos y el inicio automático del siguiente episodio.":sub==2?"Usa el PIN del perfil para administrar el acceso.":sub==3?"La actualización de la biblioteca puede tardar varios minutos.":new String[]{"Reduce el tamaño de las portadas y muestra una miniatura al avanzar.","Vídeo, subtítulos y reproducción automática.","Elige, crea o edita un perfil.","Protege canales y categorías con un PIN.","Consulta el estado de la conexión.","Actualiza los títulos y canales desde el servidor.","Licencias de los componentes."}[pos];
         v.plot(help,630,309,520);v.text(v.profile()+"    /    XUPER FF 2.2",630,582,18,DIM,535,false);
     }
@@ -295,7 +326,7 @@ public final class Panels {
             v.box(96,top,1120,74,f?0xff333333:0xff171717,7);if(f)v.box(96,top+9,5,56,RED,2);
             v.pic(j.optString("eventLogo",j.optString("logo",j.optString("teamAFlag"))),115,top+10,82,54,true);
             v.text(name(j),215,top+32,21,WHITE,742,true);
-            long ts=j.optLong("startMs");String meta=ts>0?new java.text.SimpleDateFormat("EEE d MMM · HH:mm",new Locale("es")).format(new Date(ts)):"";
+            long ts=j.optLong("startMs");String meta="";if(ts>0){sportTime.setTime(ts);meta=sportDate.format(sportTime);}
             v.text(games?meta+"   "+j.optString("categoryLabel"):"Grabación local",215,top+58,16,DIM,740,false);
             String state=j.optString("status");
             v.text(!games?(f&&delete?"Eliminar…":"▶  Abrir     ›"):filter==4?(group?"▶  Ver":"Canales    ›"):state.equals("live")?"EN VIVO":state.equals("ended")?"Finalizado":"Ver señales",1000,top+44,19,f?WHITE:DIM,196,true);

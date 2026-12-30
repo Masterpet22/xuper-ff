@@ -28,3 +28,13 @@ class NativeTvController {
  native void openMultiScreen(TvItem t); native void reloadLibrary();native List<JSONObject> getSportsEvents();native List<JSONObject> getSportsChannels();native List<JSONObject> getSportsChannelGroups();native boolean getSportsLoading();native boolean getSportsChannelsLoading();native String getSportsError();native void ensureSportsCatalog(boolean f,boolean s);native void openSportsEvent(JSONObject j);native void openSportsChannel(JSONObject j);native void loadSportsChannelGroup(JSONObject j,boolean f);native List<JSONObject> getRecords();native void recording(String a,JSONObject j);native void random(String s,boolean b);native void playRandomEpisodeOfSeries(TvItem t);native JSONObject getDownload();native List<TvItem> randomSeriesPool();native void probeDownload(TvItem t);native void trailer(String s);
  native void control(String s,Object value);native String getPlaybackState();native double getPlaybackPosition();native double getPlaybackDuration();native boolean getMultiActive();native TvItem getMultiSlot0();native TvItem getMultiSlot1();native int getMultiAudioSlot();native void selectMultiAudio(int i);native void swapMultiSlots();
 }
+class MainActivity extends android.app.Activity {
+ static class NativeSlot { native String url(); }
+}
+class FastTV extends android.app.Dialog {
+ FastTV(){super(null);}
+ public MainActivity host;
+ public MainActivity.NativeSlot slot;
+ public int duration;
+ public int target;
+}
