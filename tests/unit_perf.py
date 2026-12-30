@@ -4,6 +4,7 @@ Se ejecuta de forma independiente en Windows/Linux con JDK (javac + java) y
 también desde build.sh sin requerir Android SDK ni dispositivo físico.
 """
 from pathlib import Path
+import importlib.util
 import re
 import shutil
 import subprocess
@@ -704,7 +705,52 @@ def verify_bytecode(out_dir: Path) -> None:
     assert ".method public static list()[[Ljava/lang/String;" in data_code
 
 
+def verify_packaging() -> None:
+    """Comprueba la parametrización oficial/pruebas y el parcheo binario del manifiesto."""
+    spec = importlib.util.spec_from_file_location("package", ROOT / "package.py")
+    pkg = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(pkg)
+
+    assert pkg.resolve_config({}) == ("oficial", "com.xupertv.ff22.tv", "2.2.0", 20)
+    assert pkg.resolve_config({"BUILD_FLAVOR": "pruebas"}) == ("pruebas", "com.xupertv.ffpr.tv", "2.2p1", 20)
+    assert pkg.resolve_config({"BUILD_FLAVOR": "pruebas", "VERSION_NAME": "2.2p2", "VERSION_CODE": "21"}) == (
+        "pruebas", "com.xupertv.ffpr.tv", "2.2p2", 21
+    )
+
+    sample = (
+        b"HDR"
+        + pkg.enc("com.xupertv.ffrd.tv") * 3
+        + pkg.enc("2.1.0")
+        + bytes.fromhex("0800001012000000")
+        + b"END"
+    )
+    patched = pkg.patch_manifest(sample, "com.xupertv.ffpr.tv", "2.2p2", 21)
+    assert len(patched) == len(sample)
+    assert patched.count(pkg.enc("com.xupertv.ffpr.tv")) == 3
+    assert patched.count(pkg.enc("2.2p2")) == 1
+    assert patched.count(bytes.fromhex("0800001015000000")) == 1
+
+    for bad_args in [
+        ("com.xupertv.too.long.tv", "2.2.0", 20),
+        ("com.xupertv.ff22.tv", "2.2.10", 20),
+    ]:
+        failed = False
+        try:
+            pkg.patch_manifest(sample, *bad_args)
+        except AssertionError:
+            failed = True
+        assert failed, f"Debió rechazar parámetros inválidos: {bad_args}"
+
+    failed_flavor = False
+    try:
+        pkg.resolve_config({"BUILD_FLAVOR": "invalido"})
+    except AssertionError:
+        failed_flavor = True
+    assert failed_flavor
+
+
 def main() -> None:
+    verify_packaging()
     with tempfile.TemporaryDirectory() as tmp:
         tmp_path = Path(tmp)
         stub_dir = tmp_path / "stubs"
