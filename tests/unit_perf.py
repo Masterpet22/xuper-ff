@@ -17,6 +17,63 @@ FASTTV_SMALI = ROOT / "player" / "com" / "xupertv" / "plus" / "tv" / "FastTV.sma
 DATA_SMALI = ROOT / "channels" / "rd" / "Data.smali"
 
 STUBS = {
+    "android/app/AlertDialog.java": """
+package android.app;
+import android.content.Context;
+import android.content.DialogInterface;
+import android.view.View;
+public class AlertDialog extends Dialog {
+    public AlertDialog(Context c) { super(c); }
+    public void show() {}
+    public void dismiss() {}
+    public static class Builder {
+        public Builder(Context c) {}
+        public Builder setTitle(CharSequence t) { return this; }
+        public Builder setView(View v) { return this; }
+        public Builder setPositiveButton(CharSequence t, DialogInterface.OnClickListener l) { return this; }
+        public Builder setNegativeButton(CharSequence t, DialogInterface.OnClickListener l) { return this; }
+        public AlertDialog create() { return new AlertDialog(null); }
+    }
+}
+""",
+    "android/content/DialogInterface.java": """
+package android.content;
+public interface DialogInterface {
+    interface OnClickListener { void onClick(DialogInterface d, int which); }
+}
+""",
+    "android/view/inputmethod/EditorInfo.java": """
+package android.view.inputmethod;
+public class EditorInfo {
+    public static final int IME_ACTION_SEARCH = 3;
+    public static final int IME_ACTION_DONE = 6;
+}
+""",
+    "android/widget/TextView.java": """
+package android.widget;
+import android.content.Context;
+import android.view.KeyEvent;
+import android.view.View;
+public class TextView extends View {
+    public interface OnEditorActionListener { boolean onEditorAction(TextView v, int actionId, KeyEvent ev); }
+    private CharSequence text = "";
+    public TextView(Context c) { super(c); }
+    public void setSingleLine(boolean b) {}
+    public void setHint(CharSequence h) {}
+    public void setImeOptions(int opt) {}
+    public void setText(CharSequence t) { text = t == null ? "" : t; }
+    public CharSequence getText() { return text; }
+    public void setOnEditorActionListener(OnEditorActionListener l) {}
+}
+""",
+    "android/widget/EditText.java": """
+package android.widget;
+import android.content.Context;
+public class EditText extends TextView {
+    public EditText(Context c) { super(c); }
+    public void setSelection(int index) {}
+}
+""",
     "android/app/Activity.java": """
 package android.app;
 import android.content.Context;
@@ -78,6 +135,15 @@ public class Canvas {
     public void drawText(String t, float x, float y, Paint p) {}
 }
 """,
+    "android/os/Environment.java": """
+package android.os;
+import java.io.File;
+public class Environment {
+    public static final String DIRECTORY_MOVIES = "Movies";
+    public static final String DIRECTORY_DOWNLOADS = "Download";
+    public static File getExternalStoragePublicDirectory(String type) { return null; }
+}
+""",
     "android/os/Looper.java": """
 package android.os;
 public class Looper {
@@ -117,26 +183,41 @@ package android.content;
 public interface SharedPreferences {
     interface Editor {
         Editor putBoolean(String k, boolean v);
+        Editor putString(String k, String v);
         void apply();
     }
     Editor edit();
     boolean getBoolean(String k, boolean def);
+    String getString(String k, String def);
 }
 """,
     "android/content/Context.java": """
 package android.content;
 import java.io.File;
+import java.util.*;
 public class Context {
+    final Map<String, Object> spMap = new HashMap<>();
+    public String getPackageName() { return "com.xupertv.ffpr.tv"; }
     public File getCacheDir() { return null; }
+    public File getFilesDir() { return null; }
+    public File getExternalFilesDir(String type) { return null; }
     public SharedPreferences getSharedPreferences(String name, int mode) {
         return new SharedPreferences() {
             public Editor edit() {
                 return new Editor() {
-                    public Editor putBoolean(String k, boolean v) { return this; }
+                    public Editor putBoolean(String k, boolean v) { spMap.put(k, v); return this; }
+                    public Editor putString(String k, String v) { spMap.put(k, v); return this; }
                     public void apply() {}
                 };
             }
-            public boolean getBoolean(String k, boolean def) { return def; }
+            public boolean getBoolean(String k, boolean def) {
+                Object o = spMap.get(k);
+                return o instanceof Boolean ? (Boolean) o : def;
+            }
+            public String getString(String k, String def) {
+                Object o = spMap.get(k);
+                return o instanceof String ? (String) o : def;
+            }
         };
     }
 }
@@ -155,6 +236,13 @@ public class KeyEvent {
     public static final int KEYCODE_DPAD_RIGHT = 22;
     public static final int KEYCODE_DPAD_UP = 19;
     public static final int KEYCODE_DPAD_DOWN = 20;
+    public static final int KEYCODE_SEARCH = 84;
+    public static final int KEYCODE_MEDIA_PLAY_PAUSE = 85;
+    public static final int KEYCODE_MEDIA_REWIND = 89;
+    public static final int KEYCODE_MEDIA_FAST_FORWARD = 90;
+    public static final int KEYCODE_MEDIA_PLAY = 126;
+    public static final int KEYCODE_MEDIA_PAUSE = 127;
+    public static final int KEYCODE_INFO = 165;
     private final int action, code, repeat;
     public KeyEvent(int action, int code) { this(action, code, 0); }
     public KeyEvent(int action, int code, int repeat) { this.action = action; this.code = code; this.repeat = repeat; }
@@ -168,9 +256,11 @@ package android.view;
 import android.content.Context;
 public class View {
     public int invalidations = 0;
+    private final Context ctx = new Context();
     public View(Context c) {}
-    public Context getContext() { return new Context(); }
+    public Context getContext() { return ctx; }
     public void invalidate() { invalidations++; }
+    public boolean post(Runnable r) { if (r != null) r.run(); return true; }
     public int getWidth() { return 1280; }
     public int getHeight() { return 720; }
     public void setScaleX(float v) {}
@@ -183,13 +273,32 @@ package org.json;
 import java.util.*;
 public class JSONArray {
     final List<Object> list = new ArrayList<>();
+    public JSONArray() {}
+    public JSONArray(String raw) {
+        Object parsed = JSONObject.parseVal(raw, new int[]{0});
+        if (!(parsed instanceof JSONArray)) throw new RuntimeException("Bad JSONArray");
+        list.addAll(((JSONArray) parsed).list);
+    }
     public int length() { return list.size(); }
     public JSONObject optJSONObject(int i) {
         if (i < 0 || i >= list.size()) return null;
         Object o = list.get(i);
         return o instanceof JSONObject ? (JSONObject) o : null;
     }
+    public String optString(int i) {
+        if (i < 0 || i >= list.size()) return "";
+        Object o = list.get(i);
+        return o == null ? "" : String.valueOf(o);
+    }
     public JSONArray put(Object o) { list.add(o); return this; }
+    public String toString() {
+        StringBuilder sb = new StringBuilder("[");
+        for (int i = 0; i < list.size(); i++) {
+            if (i > 0) sb.append(',');
+            sb.append(JSONObject.encodeVal(list.get(i)));
+        }
+        return sb.append(']').toString();
+    }
 }
 """,
     "org/json/JSONObject.java": """
@@ -199,21 +308,84 @@ public class JSONObject {
     final Map<String, Object> map = new LinkedHashMap<>();
     public JSONObject() {}
     public JSONObject(String raw) {
-        String s = raw.trim();
-        if (s.startsWith("{") && s.endsWith("}")) s = s.substring(1, s.length() - 1);
-        for (String pair : s.split(",")) {
-            int c = pair.indexOf(':');
-            if (c <= 0) continue;
-            map.put(unq(pair.substring(0, c)), unq(pair.substring(c + 1)));
-        }
+        Object parsed = parseVal(raw, new int[]{0});
+        if (!(parsed instanceof JSONObject)) throw new RuntimeException("Bad JSONObject");
+        map.putAll(((JSONObject) parsed).map);
     }
-    private static String unq(String s) {
-        s = s.trim();
-        if (s.startsWith("\\"") && s.endsWith("\\"") && s.length() >= 2) {
-            return s.substring(1, s.length() - 1);
-        }
-        return s;
+    static void skipWs(String s, int[] p) {
+        while (p[0] < s.length() && Character.isWhitespace(s.charAt(p[0]))) p[0]++;
     }
+    static String parseStr(String s, int[] p) {
+        if (p[0] >= s.length() || s.charAt(p[0]) != '"') throw new RuntimeException("Expected string");
+        p[0]++;
+        StringBuilder sb = new StringBuilder();
+        while (p[0] < s.length()) {
+            char c = s.charAt(p[0]++);
+            if (c == '"') return sb.toString();
+            if (c == '\\\\' && p[0] < s.length()) {
+                char n = s.charAt(p[0]++);
+                if (n == 'n') sb.append('\\n');
+                else if (n == 'r') sb.append('\\r');
+                else if (n == 't') sb.append('\\t');
+                else sb.append(n);
+            } else sb.append(c);
+        }
+        throw new RuntimeException("Unterminated string");
+    }
+    static Object parseVal(String s, int[] p) {
+        if (s == null) throw new RuntimeException("null");
+        skipWs(s, p);
+        if (p[0] >= s.length()) throw new RuntimeException("EOF");
+        char c = s.charAt(p[0]);
+        if (c == '{') {
+            p[0]++;
+            JSONObject obj = new JSONObject();
+            skipWs(s, p);
+            if (p[0] < s.length() && s.charAt(p[0]) == '}') { p[0]++; return obj; }
+            while (true) {
+                skipWs(s, p);
+                String k = parseStr(s, p);
+                skipWs(s, p);
+                if (p[0] >= s.length() || s.charAt(p[0]++) != ':') throw new RuntimeException("Expected :");
+                Object v = parseVal(s, p);
+                obj.map.put(k, v);
+                skipWs(s, p);
+                if (p[0] >= s.length()) throw new RuntimeException("EOF");
+                char sep = s.charAt(p[0]++);
+                if (sep == '}') return obj;
+                if (sep != ',') throw new RuntimeException("Expected ,");
+            }
+        }
+        if (c == '[') {
+            p[0]++;
+            JSONArray arr = new JSONArray();
+            skipWs(s, p);
+            if (p[0] < s.length() && s.charAt(p[0]) == ']') { p[0]++; return arr; }
+            while (true) {
+                arr.list.add(parseVal(s, p));
+                skipWs(s, p);
+                if (p[0] >= s.length()) throw new RuntimeException("EOF");
+                char sep = s.charAt(p[0]++);
+                if (sep == ']') return arr;
+                if (sep != ',') throw new RuntimeException("Expected ,");
+            }
+        }
+        if (c == '"') return parseStr(s, p);
+        int start = p[0];
+        while (p[0] < s.length() && " ,}]\\r\\n\\t".indexOf(s.charAt(p[0])) < 0) p[0]++;
+        String tok = s.substring(start, p[0]);
+        if ("true".equals(tok)) return Boolean.TRUE;
+        if ("false".equals(tok)) return Boolean.FALSE;
+        if ("null".equals(tok)) return null;
+        if (tok.contains(".")) return Double.valueOf(tok);
+        return Long.valueOf(tok);
+    }
+    static String encodeVal(Object v) {
+        if (v == null) return "null";
+        if (v instanceof Boolean || v instanceof Number || v instanceof JSONObject || v instanceof JSONArray) return String.valueOf(v);
+        return '"' + String.valueOf(v).replace("\\\\", "\\\\\\\\").replace("\\"", "\\\\\\"") + '"';
+    }
+    public boolean has(String k) { return map.containsKey(k); }
     public JSONObject put(String k, Object v) { map.put(k, v); return this; }
     public String optString(String k) { return optString(k, ""); }
     public String optString(String k, String def) {
@@ -237,13 +409,17 @@ public class JSONObject {
         Object o = map.get(k);
         return o instanceof JSONArray ? (JSONArray) o : null;
     }
+    public JSONObject optJSONObject(String k) {
+        Object o = map.get(k);
+        return o instanceof JSONObject ? (JSONObject) o : null;
+    }
     public String toString() {
         StringBuilder sb = new StringBuilder("{");
         boolean first = true;
         for (Map.Entry<String, Object> e : map.entrySet()) {
             if (!first) sb.append(',');
             first = false;
-            sb.append('"').append(e.getKey()).append("\\":\\"").append(e.getValue()).append('"');
+            sb.append(encodeVal(e.getKey())).append(':').append(encodeVal(e.getValue()));
         }
         return sb.append('}').toString();
     }
@@ -382,8 +558,25 @@ class MockCtrl extends NativeTvController {
     int audioSlot = 0;
     double pos = 10.0, dur = 120.0;
     List<JSONObject> events = new ArrayList<>();
+    List<String> controlCalls = new ArrayList<>();
+    List<TvItem> recentLive = new ArrayList<>();
+    List<TvItem> favLive = new ArrayList<>();
+    List<TvItem> histItems = new ArrayList<>();
+    HashSet<String> favKeys = new HashSet<>();
+    List<String> settingCalls = new ArrayList<>();
+    List<String> tunedCalls = new ArrayList<>();
+    List<String> probeCalls = new ArrayList<>();
+    MainActivity host = new MainActivity() {
+        public Object dispatch(String action, JSONObject payload) {
+            controlCalls.add("dispatch:" + action);
+            if ("download-cancel".equals(action)) return new JSONObject().put("running", false);
+            if ("download-status".equals(action)) return download == null ? new JSONObject() : download;
+            return Boolean.TRUE;
+        }
+    };
 
     void back() {}
+    MainActivity getHost() { return host; }
     TvItem getDetail() { return detail; }
     TvItem getPlayer() { return player; }
     String getModal() { return modal; }
@@ -393,7 +586,7 @@ class MockCtrl extends NativeTvController {
     void setModal(String k) {}
     void setModalData(JSONObject j) {}
     void setRoute(String s) {}
-    void setting(String k, Object v) {}
+    void setting(String k, Object v) { settingCalls.add(k + "=" + v); }
     void navigate(String s) {}
     void openMultiScreen(TvItem t) {}
     void reloadLibrary() {}
@@ -412,10 +605,14 @@ class MockCtrl extends NativeTvController {
     void random(String s, boolean b) {}
     void playRandomEpisodeOfSeries(TvItem t) {}
     JSONObject getDownload() { return download; }
+    void setDownload(JSONObject j) { download = j; }
     List<TvItem> randomSeriesPool() { return Collections.emptyList(); }
-    void probeDownload(TvItem t) {}
+    void probeDownload(TvItem t) { probeCalls.add(t == null ? "" : t.getKey()); }
     void trailer(String s) {}
-    void control(String s, Object v) {}
+    void control(String s, Object v) {
+        controlCalls.add(s + "=" + v);
+        if ("pause".equals(s) && v instanceof Boolean) state = ((Boolean) v) ? "paused" : "playing";
+    }
     String getPlaybackState() { return state; }
     double getPlaybackPosition() { return pos; }
     double getPlaybackDuration() { return dur; }
@@ -425,15 +622,35 @@ class MockCtrl extends NativeTvController {
     int getMultiAudioSlot() { return audioSlot; }
     void selectMultiAudio(int i) { audioSlot = i; }
     void swapMultiSlots() { TvItem tmp = slot0; slot0 = slot1; slot1 = tmp; }
+    List<TvItem> recentLiveChannels() { return recentLive; }
+    List<TvItem> favorites(String kind) { return "live".equals(kind) ? favLive : Collections.emptyList(); }
+    List<TvItem> history() { return histItems; }
+    boolean favorite(TvItem t) { return t != null && favKeys.contains(t.getKey()); }
+    void toggleFavorite(TvItem t) {
+        if (t == null) return;
+        if (!favKeys.add(t.getKey())) favKeys.remove(t.getKey());
+    }
+    void tuneMultiSlot(int slot, TvItem item) { tunedCalls.add(slot + ":" + (item == null ? "" : item.getKey())); }
+    JSONObject rect() { return new JSONObject(); }
+    void setPlayer(TvItem t) { player = t; }
+    void setPlaybackPosition(double d) { pos = d; }
+    void setPlaybackDuration(double d) { dur = d; }
+    void setPlaybackState(String s) { state = s; }
 }
 
 class MockCinema extends Cinema {
     List<String> drawnTexts = new ArrayList<>();
-    MockCinema(MockCtrl ctrl) { this.c = ctrl; this.page = "home"; this.cache = new android.util.LruCache(); }
+    int prepareQueryCalls = 0;
+    int gridDrawCalls = 0;
+    int resultCount = 0;
+    MockCinema(MockCtrl ctrl) { this.c = ctrl; this.page = "home"; this.query = ""; this.cache = new android.util.LruCache(); }
     TvItem item() { return null; }
     void brand() {}
     void sidebar() {}
     void detail() {}
+    void gridDraw() { gridDrawCalls++; }
+    void prepareQuery() { prepareQueryCalls++; }
+    int count() { return resultCount; }
     String mode() { return page; }
     void tile(TvItem t, int x, int y, int w, int h, boolean focus) {}
     void text(String s, float x, float y, float size, int color, float w, boolean bold) { drawnTexts.add(s); }
@@ -458,7 +675,7 @@ public class SuiteTv {
         return df.format(new Date(ms));
     }
 
-    static void testPanels() {
+    static void testPanels() throws Exception {
         MockCtrl ctrl = new MockCtrl();
         MockCinema v = new MockCinema(ctrl);
         Canvas canvas = new Canvas();
@@ -493,6 +710,246 @@ public class SuiteTv {
         ctrl.multiActive = false;
         ctrl.player = null;
         Panels.of(v).controls(v);
+
+        // Teclas multimedia dedicadas en reproducción individual
+        ctrl.multiActive = false;
+        ctrl.player = new MockItem("movie", "Película", "m1");
+        ctrl.state = "playing";
+        ctrl.pos = 25.0;
+        ctrl.dur = 120.0;
+        ctrl.controlCalls.clear();
+        Panels.of(v).hud = false;
+        Panels.of(v).until = 0;
+
+        // Play/Pause alterna pausa y muestra banner breve sin abrir HUD completo
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE));
+        assert "paused".equals(ctrl.state) && !Panels.of(v).hud && Panels.of(v).until > 0;
+        // Repetición de Play/Pause debe ignorarse
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, 1));
+        assert "paused".equals(ctrl.state);
+        // Play explícito y Pause explícito
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY));
+        assert "playing".equals(ctrl.state);
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PAUSE));
+        assert "paused".equals(ctrl.state);
+
+        // Info abre y cierra el HUD igual que Menú
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_INFO));
+        assert Panels.of(v).hud;
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_INFO));
+        assert !Panels.of(v).hud;
+
+        // Fast Forward y Rewind envían seek ±10s en VOD y cierran HUD
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_INFO));
+        assert Panels.of(v).hud;
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD));
+        assert !Panels.of(v).hud && ctrl.controlCalls.contains("seek=35.0");
+        ctrl.pos = 4.0;
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_REWIND));
+        assert ctrl.controlCalls.contains("seek=0.0");
+
+        // En TV en vivo (dur == 0), FF/RW no interceptan
+        ctrl.dur = 0.0;
+        assert !Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD));
+        assert !Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_REWIND));
+        ctrl.dur = 120.0;
+
+        // En Multivista: INFO abre HUD, 4º botón abre selector de canal y tuneMultiSlot sintoniza sin salir
+        ctrl.multiActive = true;
+        ctrl.audioSlot = 0;
+        ctrl.recentLive.clear();
+        ctrl.favLive.clear();
+        ctrl.tunedCalls.clear();
+        ctrl.recentLive.add(new MockItem("live", "Canal A", "chA"));
+        ctrl.recentLive.add(new MockItem("live", "Canal B", "chB"));
+        ctrl.favLive.add(new MockItem("live", "Canal B", "chB")); // duplicado -> deduplicar
+        ctrl.favLive.add(new MockItem("live", "Canal C", "chC"));
+        Panels.of(v).hud = false;
+        Panels.of(v).multiPicker = false;
+        assert !Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE));
+        assert !Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD));
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_INFO));
+        assert Panels.of(v).hud;
+        // Mover al 4º botón ("Cambiar canal", índice 3) y pulsar OK
+        for (int s = 0; s < 3; s++) assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT));
+        assert Panels.of(v).action == 3;
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER));
+        assert Panels.of(v).multiPicker && Panels.of(v).multiChannels.size() == 3;
+        assert Panels.draw(v, canvas);
+        // Elegir Pantalla 2 (derecha), bajar a Canal C (2 veces abajo) y sintonizar (OK)
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT));
+        assert Panels.of(v).multiTarget == 1;
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN));
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN));
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER));
+        assert ctrl.tunedCalls.contains("1:chC") && !Panels.of(v).multiPicker && !Panels.of(v).hud;
+        ctrl.multiActive = false;
+
+        // Descargas: botones según estado, reintentar, limpiar error, escaneo de archivos y reproducción local
+        ctrl.player = null;
+        v.page = "downloads";
+        Panels.of(v).lastDownloadItem = new MockItem("movie", "Película X", "movX");
+        ctrl.download = new JSONObject().put("name", "Película X").put("running", false).put("error", "Red caída");
+        Panels.update(v);
+        String[] errBtns = Panels.of(v).downloadButtons(ctrl.download);
+        assert errBtns.length == 3 && "Reintentar".equals(errBtns[0]) && "Limpiar error".equals(errBtns[1]);
+        assert Panels.draw(v, canvas);
+        // OK en botón 0 ("Reintentar") llama probeDownload(lastDownloadItem)
+        ctrl.probeCalls.clear();
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER));
+        assert ctrl.probeCalls.contains("movX");
+        // Derecha -> botón 1 ("Limpiar error") limpia getDownload()
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT));
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER));
+        assert ctrl.download.optString("error").isEmpty();
+        // Estado descargando muestra "Cancelar descarga"
+        ctrl.download = new JSONObject().put("name", "Película X").put("running", true).put("progress", 42);
+        String[] runBtns = Panels.of(v).downloadButtons(ctrl.download);
+        assert runBtns.length == 3 && "Cancelar descarga".equals(runBtns[0]);
+        // Escaneo de archivos completados
+        assert "Mi Pelicula".equals(Panels.cleanFileTitle("Mi_Pelicula.mp4"));
+        File dlDir = Files.createTempDirectory("panels_dl_test").toFile();
+        try {
+            File f1 = new File(dlDir, "Pelicula_Uno.mp4");
+            File f2 = new File(dlDir, "ignore.txt");
+            try (FileOutputStream fos = new FileOutputStream(f1)) { fos.write(new byte[1024]); }
+            try (FileOutputStream fos = new FileOutputStream(f2)) { fos.write(new byte[16]); }
+            List<File> scanned = Panels.scanDownloadDirs(Collections.singletonList(dlDir));
+            assert scanned.size() == 1 && scanned.get(0).getName().equals("Pelicula_Uno.mp4");
+            Panels.of(v).downloadedFiles = scanned;
+            Panels.of(v).dlOnList = false;
+            assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN));
+            assert Panels.of(v).dlOnList;
+            assert Panels.draw(v, canvas);
+            ctrl.controlCalls.clear();
+            assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER));
+            assert ctrl.player != null;
+            for (int w = 0; w < 50 && !ctrl.controlCalls.contains("dispatch:native-playback"); w++) Thread.sleep(10);
+            assert ctrl.controlCalls.contains("dispatch:native-playback");
+            ctrl.player = null;
+        } finally {
+            for (File f : dlDir.listFiles()) f.delete();
+            dlDir.delete();
+        }
+
+        // Búsquedas recientes y teclado del sistema en página de búsqueda
+        assert "".equals(SearchHistory.normalize("a"));
+        assert "Matrix Reloaded".equals(SearchHistory.normalize("  Matrix   Reloaded  "));
+        assert SearchHistory.parse("{corrupt").isEmpty();
+        List<String> hist = Collections.emptyList();
+        for (int i = 1; i <= 10; i++) hist = SearchHistory.insert(hist, "Titulo " + i);
+        assert hist.size() == SearchHistory.MAX_ITEMS && "Titulo 10".equals(hist.get(0));
+        hist = SearchHistory.insert(hist, "titulo 8");
+        assert "titulo 8".equals(hist.get(0)) && hist.size() == SearchHistory.MAX_ITEMS;
+        hist = SearchHistory.removeItem(hist, "TITULO 8");
+        assert !"titulo 8".equals(hist.get(0));
+
+        SearchHistory.clear(v.getContext());
+        SearchHistory.add(v.getContext(), "Dune");
+        SearchHistory.add(v.getContext(), "Interstellar");
+        v.page = "search";
+        v.query = "";
+        v.typing = true;
+        v.key = 7; // borde derecho del teclado
+        v.rail = false;
+        v.r = 0;
+        Panels.update(v);
+        assert Panels.of(v).recentSearches.size() == 2;
+        assert Panels.draw(v, canvas) && v.gridDrawCalls > 0;
+        // Derecha desde el borde del teclado entra al panel de recientes/teclado del sistema
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT));
+        assert Panels.of(v).searchPanel && !v.typing && Panels.of(v).searchIdx == 0;
+        // Bajar al primer término reciente ("Interstellar") y pulsar OK
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN));
+        assert Panels.of(v).searchIdx == 1;
+        v.prepareQueryCalls = 0;
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER));
+        assert "Interstellar".equals(v.query) && v.prepareQueryCalls == 1 && !Panels.of(v).searchPanel;
+        // Limpiar query, volver a entrar, marcar Eliminar con derecha y borrar "Interstellar"
+        v.query = "";
+        v.typing = true;
+        v.key = 32; // última fila del teclado
+        Panels.update(v);
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN));
+        assert Panels.of(v).searchPanel;
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN));
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT));
+        assert Panels.of(v).searchDelete;
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER));
+        assert Panels.of(v).recentSearches.size() == 1 && "Dune".equals(Panels.of(v).recentSearches.get(0));
+        // Atrás devuelve foco al teclado
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK));
+        assert !Panels.of(v).searchPanel && v.typing;
+
+        // Respaldo de datos: serialización, escritura atómica, validación, importación idempotente y submenú Ajustes
+        JSONObject samplePrefs = new JSONObject().put("renderMode", "compatible").put("autoplay", false).put("subtitlesOff", false);
+        List<TvItem> fLive = Arrays.<TvItem>asList(new MockItem("live", "Canal 1", "k1"), new MockItem("live", "Canal 2", "k2"));
+        List<TvItem> fHist = Collections.<TvItem>singletonList(new MockItem("movie", "Film 1", "m9"));
+        List<String> fSearch = Arrays.asList("Batman", "Dune");
+        JSONObject payload = Backup.buildPayload("com.xupertv.ff22.tv", false, true, samplePrefs, fLive, Collections.<TvItem>emptyList(), Collections.<TvItem>emptyList(), fHist, fSearch, 1767052800000L);
+
+        File bkDir = Files.createTempDirectory("backup_suite_test").toFile();
+        try {
+            File bkFile = new File(bkDir, Backup.FILE_NAME);
+            Backup.writeAtomic(bkFile, payload.toString());
+            assert bkFile.isFile() && !new File(bkDir, Backup.FILE_NAME + ".tmp").exists();
+            String raw = Backup.readLimited(bkFile);
+            Backup.Parsed parsed = Backup.parsePayload(raw);
+            assert parsed.hasLight && !parsed.light;
+            assert parsed.hasClassic && parsed.classic;
+            assert "compatible".equals(parsed.renderMode);
+            assert parsed.hasAutoplay && !parsed.autoplay;
+            assert parsed.hasSubtitlesOff && !parsed.subtitlesOff;
+            assert parsed.totalFavorites == 2 && parsed.favoriteKeys.contains("k1") && parsed.favoriteKeys.contains("k2");
+            assert parsed.searchHistory.size() == 2 && "Batman".equals(parsed.searchHistory.get(0));
+
+            // Aplicar respaldo: k1 ya es favorito (no debe desmarcarse), k2 no lo es (debe marcarse)
+            ctrl.settingCalls.clear();
+            ctrl.recentLive.clear();
+            ctrl.recentLive.addAll(fLive);
+            ctrl.favKeys.clear();
+            ctrl.favKeys.add("k1");
+            int applied = Backup.applyParsed(v.getContext(), ctrl, parsed);
+            assert applied == 5 : "Expected 5 applied settings, got " + applied;
+            assert ctrl.settingCalls.contains("renderMode=compatible");
+            assert ctrl.settingCalls.contains("autoplay=false");
+            assert ctrl.settingCalls.contains("subtitlesOff=false");
+            assert ctrl.favKeys.contains("k1") && ctrl.favKeys.contains("k2");
+            assert !v.getContext().getSharedPreferences("ff_ui", 0).getBoolean("light", true);
+
+            // Rechazar schemaVersion incompatible y tamaño excesivo
+            boolean badSchema = false;
+            try { Backup.parsePayload("{\\"schemaVersion\\":99}"); } catch (Exception expected) { badSchema = true; }
+            assert badSchema;
+
+            File bigFile = new File(bkDir, "big.json");
+            try (FileOutputStream fos = new FileOutputStream(bigFile)) { fos.write(new byte[Backup.MAX_BYTES + 16]); }
+            boolean tooBig = false;
+            try { Backup.readLimited(bigFile); } catch (IOException expected) { tooBig = true; }
+            assert tooBig;
+        } finally {
+            for (File f : bkDir.listFiles()) f.delete();
+            bkDir.delete();
+        }
+
+        // Navegar a Ajustes -> Respaldo de datos (sub == 4) y volver
+        v.page = "settings";
+        Panels.update(v);
+        assert Panels.of(v).menu(v).length == 8 && "Respaldo de datos".equals(Panels.of(v).menu(v)[6]);
+        Panels.of(v).index = 6;
+        Panels.of(v).select(v);
+        assert Panels.of(v).sub == 4 && Panels.of(v).menu(v).length == 3;
+        assert Panels.draw(v, canvas);
+        Panels.of(v).index = 2;
+        Panels.of(v).select(v);
+        assert Panels.of(v).sub == 0 && Panels.of(v).index == 6;
+
+        // Fuera del reproductor, INFO y teclas multimedia no interceptan
+        ctrl.player = null;
+        v.page = "settings";
+        Panels.update(v);
+        assert !Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_INFO));
+        assert !Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE));
 
         ctrl.prefs = null;
         ctrl.meta = null;
@@ -688,6 +1145,8 @@ def verify_bytecode(out_dir: Path) -> None:
         ["javap", "-s", "-c", "-p", str(out_dir / "com/xupertv/plus/tv/FilmStrip.class")]
     ).decode("latin-1")
     fasttv_code = FASTTV_SMALI.read_text(encoding="utf-8")
+    for kc in ("0x55", "0x59", "0x5a", "0x7e", "0x7f"):
+        assert kc in fasttv_code, f"Falta keycode multimedia {kc} en FastTV.smali"
     for name, desc in set(re.findall(r"com/xupertv/plus/tv/FastTV\.([\w$]+):([^\s]+)", javap_fs)):
         target = f"{name}:{desc}"
         assert any(
@@ -776,7 +1235,7 @@ def main() -> None:
         verify_bytecode(out_real)
 
         # 2. Compilar y ejecutar la suite de comportamiento con stubs no nativos
-        for name in ("Panels.java", "Guide.java", "FilmStrip.java", "FFmpegSession.java", "FFmpegKitConfig.java", "FFmpegKit.java"):
+        for name in ("Panels.java", "SearchHistory.java", "Backup.java", "Guide.java", "FilmStrip.java", "FFmpegSession.java", "FFmpegKitConfig.java", "FFmpegKit.java"):
             shutil.copy(SRC / name, test_src / name)
         shutil.copy(SRC / "Feeds.java", test_src / "Feeds.java")
 
