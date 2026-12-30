@@ -1059,6 +1059,10 @@
 
     const/16 v9, 0x6f
 
+    if-eq v0, v9, :cond_1b
+
+    const/16 v9, 0x7f
+
     if-ne v0, v9, :cond_a
 
     goto/16 :goto_8

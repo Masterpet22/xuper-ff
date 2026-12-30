@@ -7,9 +7,9 @@ import org.json.*;
 // Interfaces de compilación. El APK aporta las implementaciones reales.
 class Cinema extends View {
  Cinema(){super(null);}
- NativeTvController c;Canvas g;View base;String page; boolean classic,paused,rail,light,quick;int group,filter,r,menu;
+ NativeTvController c;Canvas g;View base;String page,query; boolean classic,paused,rail,light,quick,typing;int group,filter,r,menu,key,x;
  android.util.LruCache cache;
- native TvItem item(); native void brand(); native void sidebar(); native void detail();
+ native TvItem item(); native void brand(); native void sidebar(); native void detail(); native void gridDraw(); native void prepareQuery() throws Exception; native int count();
  native String mode();native void tile(TvItem t,int x,int y,int w,int h,boolean focus);
  native void text(String s,float x,float y,float size,int color,float w,boolean bold);
  native void button(String s,int l,int top,int w,boolean f);
@@ -19,17 +19,26 @@ class Cinema extends View {
  native void plot(String s,int x,int y,int width);
  native String profile();
 }
-class TvItem {native String getKind();native String getName();native String getKey();native String getPoster();}
+class TvItem {
+ TvItem(){}
+ public TvItem(String a,String b,String c,String d,String e,String f,String g,boolean h,int i,int j,double k,double l,long m,boolean n,int o,double p,String q,String r,String s,String t,String u,String v,String w,String x,String y,String z){}
+ native String getKind();native String getName();native String getKey();native String getPoster();
+}
 class NativeTvController {
  native void back();
+ native MainActivity getHost();
  native TvItem getDetail();native TvItem getPlayer();native String getModal();native String getTrailerId();
  native JSONObject getPrefs();native JSONObject getMetadata();native void setModal(String key);native void setModalData(JSONObject j);
  native void setRoute(String s);native void setting(String k,Object v);native void navigate(String s);
- native void openMultiScreen(TvItem t); native void reloadLibrary();native List<JSONObject> getSportsEvents();native List<JSONObject> getSportsChannels();native List<JSONObject> getSportsChannelGroups();native boolean getSportsLoading();native boolean getSportsChannelsLoading();native String getSportsError();native void ensureSportsCatalog(boolean f,boolean s);native void openSportsEvent(JSONObject j);native void openSportsChannel(JSONObject j);native void loadSportsChannelGroup(JSONObject j,boolean f);native List<JSONObject> getRecords();native void recording(String a,JSONObject j);native void random(String s,boolean b);native void playRandomEpisodeOfSeries(TvItem t);native JSONObject getDownload();native List<TvItem> randomSeriesPool();native void probeDownload(TvItem t);native void trailer(String s);
+ native void openMultiScreen(TvItem t); native void reloadLibrary();native List<JSONObject> getSportsEvents();native List<JSONObject> getSportsChannels();native List<JSONObject> getSportsChannelGroups();native boolean getSportsLoading();native boolean getSportsChannelsLoading();native String getSportsError();native void ensureSportsCatalog(boolean f,boolean s);native void openSportsEvent(JSONObject j);native void openSportsChannel(JSONObject j);native void loadSportsChannelGroup(JSONObject j,boolean f);native List<JSONObject> getRecords();native void recording(String a,JSONObject j);native void random(String s,boolean b);native void playRandomEpisodeOfSeries(TvItem t);native JSONObject getDownload();native void setDownload(JSONObject j);native List<TvItem> randomSeriesPool();native void probeDownload(TvItem t);native void trailer(String s);
  native void control(String s,Object value);native String getPlaybackState();native double getPlaybackPosition();native double getPlaybackDuration();native boolean getMultiActive();native TvItem getMultiSlot0();native TvItem getMultiSlot1();native int getMultiAudioSlot();native void selectMultiAudio(int i);native void swapMultiSlots();
+ native List<TvItem> recentLiveChannels();native List<TvItem> favorites(String kind);native void tuneMultiSlot(int slot,TvItem item);
+ native List<TvItem> history();native boolean favorite(TvItem t);native void toggleFavorite(TvItem t);
+ native JSONObject rect();native void setPlayer(TvItem t);native void setPlaybackPosition(double d);native void setPlaybackDuration(double d);native void setPlaybackState(String s);
 }
 class MainActivity extends android.app.Activity {
  static class NativeSlot { native String url(); }
+ public native Object dispatch(String action,JSONObject payload);
 }
 class FastTV extends android.app.Dialog {
  FastTV(){super(null);}
