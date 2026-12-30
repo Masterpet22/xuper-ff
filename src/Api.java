@@ -9,6 +9,9 @@ class Cinema extends View {
  Cinema(){super(null);}
  NativeTvController c;Canvas g;View base;String page,query; boolean classic,paused,rail,light,quick,typing;int group,filter,r,menu,key,x;
  android.util.LruCache cache;
+ Guide guide;
+ java.util.ArrayList<TvItem> rd;
+ List<TvItem> indexed;
  native TvItem item(); native void brand(); native void sidebar(); native void detail(); native void gridDraw(); native void prepareQuery() throws Exception; native int count();
  native String mode();native void tile(TvItem t,int x,int y,int w,int h,boolean focus);
  native void text(String s,float x,float y,float size,int color,float w,boolean bold);
@@ -23,6 +26,7 @@ class TvItem {
  TvItem(){}
  public TvItem(String a,String b,String c,String d,String e,String f,String g,boolean h,int i,int j,double k,double l,long m,boolean n,int o,double p,String q,String r,String s,String t,String u,String v,String w,String x,String y,String z){}
  native String getKind();native String getName();native String getKey();native String getPoster();
+ native String getId();native String getSeriesId();native boolean getEpisode();native int getSeason();native int getNumber();
 }
 class NativeTvController {
  native void back();
@@ -33,6 +37,7 @@ class NativeTvController {
  native void openMultiScreen(TvItem t); native void reloadLibrary();native List<JSONObject> getSportsEvents();native List<JSONObject> getSportsChannels();native List<JSONObject> getSportsChannelGroups();native boolean getSportsLoading();native boolean getSportsChannelsLoading();native String getSportsError();native void ensureSportsCatalog(boolean f,boolean s);native void openSportsEvent(JSONObject j);native void openSportsChannel(JSONObject j);native void loadSportsChannelGroup(JSONObject j,boolean f);native List<JSONObject> getRecords();native void recording(String a,JSONObject j);native void random(String s,boolean b);native void playRandomEpisodeOfSeries(TvItem t);native JSONObject getDownload();native void setDownload(JSONObject j);native List<TvItem> randomSeriesPool();native void probeDownload(TvItem t);native void trailer(String s);
  native void control(String s,Object value);native String getPlaybackState();native double getPlaybackPosition();native double getPlaybackDuration();native boolean getMultiActive();native TvItem getMultiSlot0();native TvItem getMultiSlot1();native int getMultiAudioSlot();native void selectMultiAudio(int i);native void swapMultiSlots();
  native List<TvItem> recentLiveChannels();native List<TvItem> favorites(String kind);native void tuneMultiSlot(int slot,TvItem item);
+ native List<TvItem> getEpisodes();native int getNextSeconds();native TvItem lastLiveChannel();native void play(TvItem t,boolean a,boolean b);native void setNotice(String s);
  native List<TvItem> history();native boolean favorite(TvItem t);native void toggleFavorite(TvItem t);
  native JSONObject rect();native void setPlayer(TvItem t);native void setPlaybackPosition(double d);native void setPlaybackDuration(double d);native void setPlaybackState(String s);native void setChrome(boolean b);
 }
@@ -40,10 +45,11 @@ class MainActivity extends android.app.Activity {
  boolean television;
  NativeTvController nativeTv;
  NativeSlot single;
+ int qualityHeight;
  android.os.Handler ui;
  java.util.concurrent.ExecutorService decoderCleanup;
  static class NativeSlot {
-  boolean pausedWanted,live,preview,closed;
+  boolean pausedWanted,live,preview,closed,software;
   int seekFrames,lastFrames;
   double seekTarget;
   org.videolan.libvlc.MediaPlayer player;
@@ -53,6 +59,7 @@ class MainActivity extends android.app.Activity {
   public native double position();
   public native void queueSeek(double d);
   public native void pause(boolean p);
+  public native void start();
  }
  public native Object dispatch(String action,JSONObject payload);
 }

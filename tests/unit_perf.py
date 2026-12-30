@@ -313,6 +313,8 @@ public class KeyEvent {
     public static final int KEYCODE_MEDIA_PLAY = 126;
     public static final int KEYCODE_MEDIA_PAUSE = 127;
     public static final int KEYCODE_INFO = 165;
+    public static final int KEYCODE_CHANNEL_UP = 166;
+    public static final int KEYCODE_CHANNEL_DOWN = 167;
     private final int action, code, repeat;
     public KeyEvent(int action, int code) { this(action, code, 0); }
     public KeyEvent(int action, int code, int repeat) { this.action = action; this.code = code; this.repeat = repeat; }
@@ -646,12 +648,22 @@ import java.util.zip.GZIPOutputStream;
 import org.json.*;
 
 class MockItem extends TvItem {
-    String kind, name, key, poster;
-    MockItem(String k, String n, String id) { kind = k; name = n; key = id; }
+    String kind, name, key, poster, id = "", seriesId = "";
+    boolean episode;
+    int season, number;
+    MockItem(String k, String n, String keyVal) { kind = k; name = n; key = keyVal; id = keyVal; }
+    MockItem(String k, String n, String keyVal, boolean ep, int s, int num) {
+        kind = k; name = n; key = keyVal; id = keyVal; episode = ep; season = s; number = num;
+    }
     String getKind() { return kind; }
     String getName() { return name; }
     String getKey() { return key; }
     String getPoster() { return poster; }
+    String getId() { return id; }
+    String getSeriesId() { return seriesId; }
+    boolean getEpisode() { return episode; }
+    int getSeason() { return season; }
+    int getNumber() { return number; }
 }
 
 class MockCtrl extends NativeTvController {
@@ -670,6 +682,9 @@ class MockCtrl extends NativeTvController {
     List<String> settingCalls = new ArrayList<>();
     List<String> tunedCalls = new ArrayList<>();
     List<String> probeCalls = new ArrayList<>();
+    List<String> playedCalls = new ArrayList<>();
+    List<TvItem> episodes = new ArrayList<>();
+    int nextSeconds = 0;
     MainActivity host = new MainActivity() {
         public Object dispatch(String action, JSONObject payload) {
             controlCalls.add("dispatch:" + action);
@@ -708,6 +723,15 @@ class MockCtrl extends NativeTvController {
     void recording(String a, JSONObject j) {}
     void random(String s, boolean b) {}
     void playRandomEpisodeOfSeries(TvItem t) {}
+    List<TvItem> getEpisodes() { return episodes; }
+    int getNextSeconds() { return nextSeconds; }
+    void play(TvItem t, boolean a, boolean b) {
+        if (t != null) {
+            player = t;
+            playedCalls.add(t.getKey());
+        }
+    }
+    void setNotice(String s) { controlCalls.add("notice:" + s); }
     JSONObject getDownload() { return download; }
     void setDownload(JSONObject j) { download = j; }
     List<TvItem> randomSeriesPool() { return Collections.emptyList(); }
@@ -888,6 +912,151 @@ public class SuiteTv {
         assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER));
         assert ctrl.tunedCalls.contains("1:chC") && !Panels.of(v).multiPicker && !Panels.of(v).hud;
         ctrl.multiActive = false;
+
+        // Zapping rápido en TV en vivo (CH+/CH- y DPAD UP/DOWN con HUD oculto) + mini-banner EPG
+        MockItem z1 = new MockItem("live", "RD: FF Antena 7 HD", "z1");
+        MockItem z2 = new MockItem("live", "RD: FF Color Vision", "z2");
+        MockItem z3 = new MockItem("live", "RD: FF Telemicro", "z3");
+        ctrl.favLive.clear();
+        ctrl.recentLive.clear();
+        v.rd = new ArrayList<TvItem>(Arrays.<TvItem>asList(z1, z2, z3));
+        v.guide = new Guide();
+        long nowWall = System.currentTimeMillis();
+        v.guide.slots.put("colorvision", Collections.singletonList(new Guide.Show("Noticiero 9", nowWall - 600000L, nowWall + 1800000L)));
+        ctrl.player = z1;
+        ctrl.dur = 0.0;
+        ctrl.playedCalls.clear();
+        android.os.SystemClock.now = 60000L;
+        Panels.update(v);
+        assert Panels.of(v).zapBanner && "1 / 3".equals(Panels.of(v).zapCounter);
+
+        // CH+ cambia de z1 -> z2 y muestra programa EPG
+        android.os.SystemClock.now = 60400L;
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_CHANNEL_UP));
+        assert "z2".equals(ctrl.player.getKey()) && Panels.of(v).zapBanner;
+        assert "Noticiero 9".equals(Panels.of(v).zapProgram) && "2 / 3".equals(Panels.of(v).zapCounter);
+        assert Panels.draw(v, canvas);
+
+        // Debounce de 250ms ignora pulsación inmediata sin cambiar canal
+        android.os.SystemClock.now = 60500L;
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_UP));
+        assert "z2".equals(ctrl.player.getKey());
+
+        // DPAD_DOWN tras pasar el debounce regresa a z1; CH- otra vez envuelve a z3
+        android.os.SystemClock.now = 60800L;
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN));
+        assert "z1".equals(ctrl.player.getKey());
+        android.os.SystemClock.now = 61100L;
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN));
+        assert "z3".equals(ctrl.player.getKey());
+
+        // En película VOD (no live), DPAD_UP con HUD oculto NO hace zapping (retorna false)
+        ctrl.player = new MockItem("movie", "El Grinch", "mov-z");
+        ctrl.dur = 6000.0;
+        Panels.of(v).hud = false;
+        android.os.SystemClock.now = 62000L;
+        Panels.update(v);
+        assert !Panels.of(v).zapBanner;
+        assert !Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_UP));
+
+        // Menú rápido del reproductor: Calidad (Auto <-> 720p) y Vídeo (Fluido <-> Compatible en caliente)
+        final int[] slotStarts = {0};
+        MainActivity.NativeSlot liveSlot = new MainActivity.NativeSlot() {
+            public double position() { return 123.0; }
+            public void start() { slotStarts[0]++; }
+        };
+        liveSlot.input = new JSONObject().put("position", 0.0);
+        ctrl.host.single = liveSlot;
+        ctrl.host.ui = new android.os.Handler(android.os.Looper.getMainLooper());
+        ctrl.host.qualityHeight = PlayerControls.QUALITY_AUTO;
+        ctrl.prefs = new JSONObject().put("renderMode", "smooth");
+        ctrl.settingCalls.clear();
+        ctrl.controlCalls.clear();
+
+        int sigBefore = Panels.hudState(ctrl);
+        android.os.SystemClock.now = 63000L;
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MENU));
+        assert Panels.of(v).hud && Panels.draw(v, canvas);
+        // 3 pasos a la derecha -> Calidad (índice 3)
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT));
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT));
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT));
+        assert Panels.of(v).action == 3;
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER));
+        assert ctrl.host.qualityHeight == 720 && !Panels.of(v).hud;
+        assert Panels.hudState(ctrl) != sigBefore;
+
+        // Reabrir HUD y 4 pasos a la derecha -> Vídeo (índice 4), cambio de motor en caliente
+        android.os.SystemClock.now = 64500L;
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MENU));
+        for (int s = 0; s < 4; s++) {
+            assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT));
+        }
+        assert Panels.of(v).action == 4;
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER));
+        assert ctrl.settingCalls.contains("renderMode=compatible");
+        assert liveSlot.software && slotStarts[0] == 1;
+        assert liveSlot.input.optDouble("position", 0.0) == 123.0;
+
+        // Cooldown de 1200ms evita doble reinicio inmediato del motor
+        android.os.SystemClock.now = 64900L;
+        Panels.of(v).toggleVideoEngine(v, 64900L);
+        assert slotStarts[0] == 1;
+        ctrl.host.single = null;
+
+        // Siguiente episodio en series: botón #6 en HUD + aviso en los últimos 45s + descarte con Atrás
+        MockItem epA1 = new MockItem("series", "Cap 1", "ep-a1", true, 1, 1);
+        MockItem epA2 = new MockItem("series", "Cap 2", "ep-a2", true, 1, 2);
+        MockItem epA3 = new MockItem("series", "Cap 3", "ep-a3", true, 1, 3);
+        ctrl.episodes = Arrays.<TvItem>asList(epA1, epA2, epA3);
+        ctrl.player = epA1;
+        ctrl.state = "playing";
+        ctrl.dur = 1200.0;
+        ctrl.pos = 1170.0;
+        ctrl.nextSeconds = 0;
+        ctrl.playedCalls.clear();
+        Panels.of(v).hud = false;
+        android.os.SystemClock.now = 70000L;
+        Panels.update(v);
+        assert Panels.of(v).nextPrompt && "T1\u00b7E02 Cap 2".equals(Panels.of(v).nextEpisodeLabel);
+        // Incluso tras expirar until, draw() dibuja la tarjeta de siguiente episodio
+        android.os.SystemClock.now = 75000L;
+        Panels.update(v);
+        assert Panels.of(v).until == 0 && Panels.of(v).nextPrompt && Panels.draw(v, canvas);
+        // Atrás oculta el aviso y lo recuerda como descartado para ese episodio
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK));
+        assert !Panels.of(v).nextPrompt && "ep-a1".equals(Panels.of(v).dismissedNextKey);
+        Panels.update(v);
+        assert !Panels.of(v).nextPrompt;
+
+        // Abrir HUD y usar el 6º botón ("Siguiente ep.") lanza epA2
+        android.os.SystemClock.now = 76000L;
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MENU));
+        assert Panels.draw(v, canvas);
+        for (int s = 0; s < 5; s++) {
+            assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT));
+        }
+        assert Panels.of(v).action == 5;
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER));
+        assert "ep-a2".equals(ctrl.player.getKey()) && !Panels.of(v).hud;
+
+        // En epA2: si el reproductor base ya muestra su cuenta regresiva (nextSeconds > 0), no duplicar aviso
+        ctrl.pos = 1175.0;
+        ctrl.nextSeconds = 15;
+        android.os.SystemClock.now = 77000L;
+        Panels.update(v);
+        assert !Panels.of(v).nextPrompt;
+        // Sin cuenta regresiva base, el aviso aparece y OK lanza epA3 directamente
+        ctrl.nextSeconds = 0;
+        Panels.update(v);
+        assert Panels.of(v).nextPrompt;
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER));
+        assert "ep-a3".equals(ctrl.player.getKey());
+        // En el último episodio (epA3), no aparece aviso
+        android.os.SystemClock.now = 78000L;
+        Panels.update(v);
+        assert !Panels.of(v).nextPrompt;
+        ctrl.episodes = Collections.emptyList();
 
         // Descargas: botones según estado, reintentar, limpiar error, escaneo de archivos y reproducción local
         ctrl.player = null;
@@ -1413,15 +1582,78 @@ public class SuiteTv {
         assert PlayerFix.isStallExpired(100000L, 50000L, 45000L);
     }
 
+    static void testPlayerControls() throws Exception {
+        MockItem ch1 = new MockItem("live", "RD: FF Antena 7 HD", "live-1");
+        MockItem ch2 = new MockItem("live", "RD: FF Color Vision", "live-2");
+        MockItem ch3 = new MockItem("live", "RD: FF Telemicro", "live-3");
+        MockItem movie = new MockItem("movie", "El Grinch", "mov-1");
+
+        // mergeZapChannels filtra no-live, deduplica y conserva orden
+        List<TvItem> merged = PlayerControls.mergeZapChannels(
+            ch3,
+            Arrays.<TvItem>asList(ch1, movie, ch2),
+            Arrays.<TvItem>asList(ch2),
+            Arrays.<TvItem>asList(ch1),
+            Collections.<TvItem>emptyList()
+        );
+        assert merged.size() == 3;
+        assert "live-3".equals(merged.get(0).getKey()) && "live-1".equals(merged.get(1).getKey()) && "live-2".equals(merged.get(2).getKey());
+
+        // Zapping circular adelante y atrás
+        assert "live-1".equals(PlayerControls.stepChannel(merged, ch3, +1).getKey());
+        assert "live-2".equals(PlayerControls.stepChannel(merged, ch3, -1).getKey());
+        assert "live-3".equals(PlayerControls.stepChannel(merged, ch2, +1).getKey());
+        assert PlayerControls.stepChannel(Collections.<TvItem>singletonList(ch1), ch1, +1) == null;
+        assert !PlayerControls.allowZap(1100L, 1000L);
+        assert PlayerControls.allowZap(1250L, 1000L);
+
+        // Consulta de programa actual en Guide
+        Guide g = new Guide();
+        Guide.Show show = new Guide.Show("Noticias 7", 1000L, 5000L);
+        g.slots.put("antena7", Collections.singletonList(show));
+        Guide.Show found = PlayerControls.currentShow(g, ch1, 3000L);
+        assert found != null && "Noticias 7".equals(found.title);
+        assert PlayerControls.currentShow(g, ch1, 6000L) == null;
+
+        // Menú rápido: calidad y modo de vídeo
+        assert PlayerControls.nextQualityHeight(PlayerControls.QUALITY_AUTO) == 720;
+        assert PlayerControls.nextQualityHeight(720) == PlayerControls.QUALITY_AUTO;
+        assert "Calidad: 720p".equals(PlayerControls.qualityLabel(720));
+        assert "Calidad: Auto".equals(PlayerControls.qualityLabel(PlayerControls.QUALITY_AUTO));
+        assert "compatible".equals(PlayerControls.nextRenderMode("smooth"));
+        assert "smooth".equals(PlayerControls.nextRenderMode("compatible"));
+        assert "Vídeo: VLC".equals(PlayerControls.videoModeLabel("compatible"));
+        assert "Vídeo: Fluido".equals(PlayerControls.videoModeLabel("smooth"));
+        assert PlayerControls.singleHudActions(false).length == 5;
+        assert PlayerControls.singleHudActions(true).length == 6;
+
+        // Siguiente episodio y aviso al cierre
+        MockItem ep1 = new MockItem("series", "Piloto", "ep-1", true, 1, 1);
+        MockItem ep2 = new MockItem("series", "Segundo paso", "ep-2", true, 1, 2);
+        List<TvItem> eps = Arrays.<TvItem>asList(ep1, ep2);
+        TvItem next = PlayerControls.nextEpisode(ep1, eps);
+        assert next != null && "ep-2".equals(next.getKey());
+        assert PlayerControls.nextEpisode(ep2, eps) == null;
+        assert "T1\u00b7E02 Segundo paso".equals(PlayerControls.formatEpisodeLabel(ep2));
+
+        assert PlayerControls.shouldShowNextPrompt(ep1, ep2, 1170.0, 1200.0, "playing", 0, false);
+        assert !PlayerControls.shouldShowNextPrompt(ep1, ep2, 1100.0, 1200.0, "playing", 0, false);
+        assert !PlayerControls.shouldShowNextPrompt(ep1, ep2, 1170.0, 1200.0, "paused", 0, false);
+        assert !PlayerControls.shouldShowNextPrompt(ep1, ep2, 1170.0, 1200.0, "playing", 10, false);
+        assert !PlayerControls.shouldShowNextPrompt(ep1, ep2, 1170.0, 1200.0, "playing", 0, true);
+        assert !PlayerControls.shouldShowNextPrompt(ep1, ep2, 180.0, 200.0, "playing", 0, false);
+    }
+
     public static void main(String[] args) throws Exception {
         rd.SuiteFeeds.run();
         testTimeline();
         testFastTV();
         testPlayerFix();
+        testPlayerControls();
         testPanels();
         testGuide();
         testFilmStrip();
-        System.out.println("Pruebas de rendimiento (Panels, Feeds, Guide, FilmStrip, Timeline, FastTV, PlayerFix): OK");
+        System.out.println("Pruebas de rendimiento (Panels, Feeds, Guide, FilmStrip, Timeline, FastTV, PlayerFix, PlayerControls): OK");
     }
 }
 """
@@ -1431,7 +1663,7 @@ def verify_bytecode(out_dir: Path) -> None:
     """Comprueba firmas binarias y ausencia de asignaciones en bucles de dibujo."""
     javap_panels = subprocess.check_output(
         ["javap", "-c", "-p", str(out_dir / "com/xupertv/plus/tv/Panels.class")]
-    ).decode("latin-1")
+    ).decode("latin-1").replace("\r\n", "\n")
     cinema_code = CINEMA_SMALI.read_text(encoding="utf-8")
     cinema_refs = set(re.findall(r"com/xupertv/plus/tv/Cinema\.([\w$]+):([^\s]+)", javap_panels))
     assert len(cinema_refs) >= 25
@@ -1448,6 +1680,13 @@ def verify_bytecode(out_dir: Path) -> None:
     for line in draw_list.splitlines():
         if " new " in line:
             assert "SimpleDateFormat" not in line and "java/util/Date" not in line and "java/util/Locale" not in line, line
+
+    for mname in ("void drawZapBanner(com.xupertv.plus.tv.Cinema);", "void drawNextPrompt(com.xupertv.plus.tv.Cinema);"):
+        start_idx = javap_panels.index(mname)
+        end_idx = javap_panels.find("\n\n", start_idx)
+        body = javap_panels[start_idx:] if end_idx < 0 else javap_panels[start_idx:end_idx]
+        for line in body.splitlines():
+            assert " new " not in line, f"Asignación innecesaria en {mname}: {line}"
 
     javap_fs = subprocess.check_output(
         ["javap", "-s", "-c", "-p", str(out_dir / "com/xupertv/plus/tv/FilmStrip.class")]
@@ -1596,7 +1835,7 @@ def main() -> None:
         verify_bytecode(out_real)
 
         # 2. Compilar y ejecutar la suite de comportamiento con stubs no nativos
-        for name in ("Panels.java", "SearchHistory.java", "Backup.java", "Timeline.java", "FastTV.java", "PlayerFix.java", "Guide.java", "FilmStrip.java", "FFmpegSession.java", "FFmpegKitConfig.java", "FFmpegKit.java", "MediaPlayer.java", "Media.java", "LibVLC.java"):
+        for name in ("Panels.java", "SearchHistory.java", "Backup.java", "Timeline.java", "FastTV.java", "PlayerFix.java", "PlayerControls.java", "Guide.java", "FilmStrip.java", "FFmpegSession.java", "FFmpegKitConfig.java", "FFmpegKit.java", "MediaPlayer.java", "Media.java", "LibVLC.java"):
             shutil.copy(SRC / name, test_src / name)
         shutil.copy(SRC / "Feeds.java", test_src / "Feeds.java")
 

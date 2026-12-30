@@ -6,17 +6,19 @@ Este documento reúne la nueva lista priorizada de recomendaciones técnicas y d
 
 ---
 
-## 1. Comodidad con el mando en reproducción (prioridad alta)
+## 1. Comodidad con el mando en reproducción (prioridad alta) ✅ Completado
 
-- [ ] **1. Zapping rápido en TV en vivo**
-  - Permitir cambiar al canal siguiente o anterior directamente con `CH+` / `CH-` (o `↑` / `↓` cuando los controles están ocultos) sin tener que regresar al catálogo.
-  - Mostrar un mini-banner temporal con el nombre del canal y el programa actual consultado desde la guía EPG ([Guide.java](../src/Guide.java)).
+*Implementado y verificado en la rama `mando` (APK de pruebas `com.xupertv.ffpr.tv` v`2.2p5`, `versionCode 24`, validado en Fire TV `AFTSSS`).*
 
-- [ ] **2. Menú rápido dentro del reproductor (sin salir del video)**
-  - Exponer un selector rápido desde el HUD (o con `Menú` / `Info`) para alternar **Subtítulos**, **Pista de audio**, **Calidad** (`Automática` / `720p`) y modo de vídeo (**Fluido / ExoPlayer** vs **Compatible / LibVLC**) sin tener que salir hasta *Ajustes → Reproducción*.
+- [x] **1. Zapping rápido en TV en vivo**
+  - Implementado cambio al canal siguiente/anterior con `CH+` / `CH-` y `↑` / `↓` (HUD oculto) con *debounce* de 250 ms en [PlayerControls.java](../src/PlayerControls.java) y [Panels.java](../src/Panels.java).
+  - Mini-banner temporal con distintivo `EN VIVO`, nombre del canal, contador y programa actual desde la guía EPG ([Guide.java](../src/Guide.java)).
 
-- [ ] **3. Botón «Siguiente episodio» en series**
-  - Añadir en el HUD del reproductor un acceso rápido para pasar al siguiente episodio (y un aviso discreto al acercarse al final del capítulo) aprovechando `position()` y `duration()`.
+- [x] **2. Menú rápido dentro del reproductor (sin salir del video)**
+  - Ampliado el HUD individual (abierto con `Menú` / `Info`) en [Panels.java](../src/Panels.java) para alternar **Subtítulos**, **Pista de audio**, **Calidad** (`Auto` / `720p`) y modo de vídeo (**Fluido / ExoPlayer** ↔ **VLC / Compatible**) en caliente conservando la posición.
+
+- [x] **3. Botón «Siguiente episodio» en series**
+  - Añadido el 6.º botón **«Siguiente ep.»** en el HUD y aviso discreto en los últimos 45 s del capítulo (con `OK` para reproducir y `Atrás` para ocultar sin duplicar la cuenta regresiva base).
 
 ---
 
