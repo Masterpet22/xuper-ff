@@ -34,16 +34,21 @@ class NativeTvController {
  native void control(String s,Object value);native String getPlaybackState();native double getPlaybackPosition();native double getPlaybackDuration();native boolean getMultiActive();native TvItem getMultiSlot0();native TvItem getMultiSlot1();native int getMultiAudioSlot();native void selectMultiAudio(int i);native void swapMultiSlots();
  native List<TvItem> recentLiveChannels();native List<TvItem> favorites(String kind);native void tuneMultiSlot(int slot,TvItem item);
  native List<TvItem> history();native boolean favorite(TvItem t);native void toggleFavorite(TvItem t);
- native JSONObject rect();native void setPlayer(TvItem t);native void setPlaybackPosition(double d);native void setPlaybackDuration(double d);native void setPlaybackState(String s);
+ native JSONObject rect();native void setPlayer(TvItem t);native void setPlaybackPosition(double d);native void setPlaybackDuration(double d);native void setPlaybackState(String s);native void setChrome(boolean b);
 }
 class MainActivity extends android.app.Activity {
- static class NativeSlot { native String url(); }
+ boolean television;
+ NativeTvController nativeTv;
+ NativeSlot single;
+ android.os.Handler ui;
+ static class NativeSlot {
+  boolean pausedWanted,live,preview,closed;
+  JSONObject input;
+  native String url();
+  public native double duration();
+  public native double position();
+  public native void queueSeek(double d);
+  public native void pause(boolean p);
+ }
  public native Object dispatch(String action,JSONObject payload);
-}
-class FastTV extends android.app.Dialog {
- FastTV(){super(null);}
- public MainActivity host;
- public MainActivity.NativeSlot slot;
- public int duration;
- public int target;
 }

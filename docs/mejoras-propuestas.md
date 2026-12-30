@@ -44,14 +44,16 @@ Este documento recopila las recomendaciones técnicas y funcionales identificada
 
 ---
 
-## 3. Mantenibilidad y arquitectura del repositorio
+## 3. Mantenibilidad y arquitectura del repositorio ✅ Completado
 
-1. **Migración progresiva de módulos Smali a Java**
-   * `src/Panels.java` demuestra que mantener lógica nueva en Java (compilada con ECJ y `d8`) es más legible, mantenible y menos propenso a errores que editar Smali a mano. Los primeros módulos recomendados para migrar por su tamaño acotado son `Timeline.smali`, `Guide.smali`, `Feeds.smali` y `FilmStrip.smali`.
+*Implementado y verificado en la rama `arquitectura_repositorio` (incluyendo verificación multi-DEX sin duplicados y APK de pruebas `com.xupertv.ffpr.tv` v`2.2p3`, `versionCode 22`).*
 
-2. **Desacoplar el catálogo de canales RD de `channels/rd/Data.smali`**
-   * Reemplazar las ~3,000 líneas de Smali codificadas a mano por un archivo de datos (`JSON` o `CSV`) acompañado de un generador ejecutado durante `build.sh` y un script opcional de verificación de disponibilidad de streams.
+- [x] **1. Migración progresiva de módulos Smali a Java**
+   * Migrados a Java 8 en `src/`: `Guide.java`, `Feeds.java`, `FilmStrip.java`, `Timeline.java` y `FastTV.java` (retirando el directorio `player/` y reduciendo ~5,770 líneas de Smali manual), empaquetados limpiamente en `classes5.dex` sin duplicados multi-DEX.
 
-3. **Ampliación de pruebas automatizadas y CI/CD**
-   * Expandir `tests/navigation.py` (o añadir pruebas en Java con *mocks* ligeros de `NativeTvController` y `Cinema`) para validar `Guide.parse()`, `Feeds.update()`, `Timeline.adjust()` y los flujos de teclado de `Panels`.
-   * Configurar un flujo de **GitHub Actions** que ejecute `build.sh`, `tests/check.py` y `tests/navigation.py` en cada cambio para asegurar compilaciones reproducibles.
+- [x] **2. Desacoplar el catálogo de canales RD de `channels/rd/Data.smali`**
+   * Extraídos los **169 canales** dominicanos a `channels/rd/channels.json`, con generación automática de `build/gen/rd/Data.java` mediante `scripts/gen_rd_data.py` en `build.sh` y auditoría offline/online con `scripts/check_rd_streams.py` (retirando `channels/rd/Data.smali` y `src/RdApi.java`).
+
+- [x] **3. Ampliación de pruebas automatizadas y CI/CD**
+   * Ampliado `tests/unit_perf.py` con pruebas de `Panels`, `Feeds`, `Guide`, `FilmStrip`, `Timeline`, `FastTV`, `SearchHistory`, `Backup`, `package.py` y el generador RD; hecho `tests/navigation.py` portable sin exigir `ECJ`; ampliado `tests/check.py` (115 referencias DEX verificadas).
+   * Añadido `.github/workflows/ci.yml` complementario a `.github/workflows/release-oficial.yml`, actualizado `.gitignore` (`__pycache__/`, `*.pyc`) y `README.md`.

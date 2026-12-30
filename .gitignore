@@ -6,3 +6,5 @@ build/
 *.pem
 .env
 local.properties
+__pycache__/
+*.pyc

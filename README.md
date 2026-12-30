@@ -20,13 +20,18 @@ Este repositorio contiene las modificaciones de XUPER FF. El motor y las bibliot
 
 | Ruta | Contenido |
 | --- | --- |
-| src/Panels.java | Ajustes, acciones de fichas, deportes, archivos, reproducción y Multivista |
-| src/Api.java | Declaraciones para compilar contra las clases existentes. Se excluyen del DEX final |
+| src/Panels.java | Ajustes, acciones de fichas, deportes, descargas, reproducción, búsqueda rápida y Multivista |
+| src/FastTV.java, src/Timeline.java | Diálogo de reanudación, avance progresivo, Ir al minuto y soporte de teclas multimedia |
+| src/Guide.java, src/FilmStrip.java | Guía EPG de RD con caché HTTP 304/streaming y miniaturas FFmpegKit con caché LRU y cortocircuito |
+| src/Feeds.java | Integración de canales RD con refresco `iptv-org`, *backoff* y caché en disco |
+| src/SearchHistory.java, src/Backup.java | Historial de búsquedas recientes y exportación/importación JSON entre versiones |
+| src/Api.java, src/FFmpeg*.java | Declaraciones para compilar contra las clases existentes. Se excluyen del DEX final |
 | src/ffTitles.smali | Consulta paginada al índice local |
-| ui/ | Cinema, FilmStrip y Guide con sus clases auxiliares |
-| player/ | FastTV, la línea de tiempo y el panel de avance |
-| channels/ | Integración de canales de República Dominicana |
-| tests/ | Verificación de referencias y pruebas de funciones de navegación |
+| ui/ | `Cinema` y sus clases auxiliares en Smali |
+| channels/rd/channels.json | Catálogo declarativo de los 169 canales de República Dominicana |
+| scripts/ | Generador de `rd/Data.java` (`gen_rd_data.py`) y auditor de streams (`check_rd_streams.py`) |
+| tests/ | Verificación DEX (`check.py`), navegación (`navigation.py`) y suite unitaria/rendimiento (`unit_perf.py`) |
+| docs/ | Documentación interna, planes de desarrollo y reglas de compilación (no entra en el APK) |
 
 Para compilar en Linux usa Java 21, Python 3, curl, Apktool 2.11.1, ECJ 3.39.0, Android SDK 36 y Build Tools 36.0.0. Configura estas rutas locales antes de ejecutar el script.
 
@@ -35,10 +40,12 @@ export PATH="$ANDROID_HOME/build-tools/36.0.0:$PATH"
 export ANDROID_JAR="$ANDROID_HOME/platforms/android-36/android.jar"
 export APKTOOL="$HOME/tools/apktool.jar"
 export ECJ="$HOME/tools/ecj.jar"
+# Canal oficial (por defecto) o pruebas en paralelo:
+export BUILD_FLAVOR="pruebas"   # oficial | pruebas
 bash build.sh
 ```
 
-El script descarga la base de GitHub si falta, verifica su SHA-256, ensambla los cambios y genera `build/aligned.apk`. Para obtener un APK instalable define además `KEYSTORE` y `PASSWORD_FILE` con rutas absolutas al almacén de claves y a un archivo de contraseña privado antes de compilar. La firma se comprueba con apksigner. Mantén esos archivos fuera del repositorio. Una firma diferente no actualiza una instalación existente con el mismo identificador.
+El script descarga la base de GitHub si falta, verifica su SHA-256, genera `rd/Data.java`, ejecuta las pruebas (`check.py`, `navigation.py`, `unit_perf.py`) y genera `build/aligned.apk`. Para obtener un APK instalable define además `KEYSTORE` y `PASSWORD_FILE` (y opcionalmente `KEY_ALIAS` y `KEY_PASSWORD_FILE`) con rutas absolutas fuera del repositorio. Consulta [docs/reglas_de_compilación.md](docs/reglas_de_compilación.md) para el manejo de canales Oficial y Pruebas.
 
 ## Verificación pendiente en dispositivo
 

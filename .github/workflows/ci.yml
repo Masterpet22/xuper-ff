@@ -1,0 +1,117 @@
+name: CI (Build y Pruebas)
+
+on:
+  push:
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: Validar código, pruebas y ensamblado APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Set up Java 21
+        uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Run standalone checks (RD catalog, navigation, unit_perf)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/check_rd_streams.py
+          python3 tests/navigation.py
+          python3 tests/unit_perf.py
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
+
+      - name: Install Android SDK 36 components
+        shell: bash
+        run: |
+          set -euo pipefail
+          yes | sdkmanager --licenses >/dev/null
+          sdkmanager "platforms;android-36" "build-tools;36.0.0"
+          echo "$ANDROID_HOME/build-tools/36.0.0" >> "$GITHUB_PATH"
+          echo "ANDROID_JAR=$ANDROID_HOME/platforms/android-36/android.jar" >> "$GITHUB_ENV"
+
+      - name: Download pinned build tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 \
+            https://github.com/iBotPeaches/Apktool/releases/download/v2.11.1/apktool_2.11.1.jar \
+            --output "$RUNNER_TEMP/apktool.jar"
+          curl --fail --location --retry 3 \
+            https://repo1.maven.org/maven2/org/eclipse/jdt/ecj/3.39.0/ecj-3.39.0.jar \
+            --output "$RUNNER_TEMP/ecj.jar"
+          echo "APKTOOL=$RUNNER_TEMP/apktool.jar" >> "$GITHUB_ENV"
+          echo "ECJ=$RUNNER_TEMP/ecj.jar" >> "$GITHUB_ENV"
+
+      - name: Build and verify pruebas APK (unsigned)
+        shell: bash
+        env:
+          BUILD_FLAVOR: pruebas
+        run: |
+          set -euo pipefail
+          bash build.sh
+          zipalign -c -p 4 build/aligned.apk
+          badging="$(aapt2 dump badging build/aligned.apk)"
+          grep -Fq "package: name='com.xupertv.ffpr.tv'" <<<"$badging"
+
+      - name: Verify oficial packaging metadata
+        shell: bash
+        env:
+          BUILD_FLAVOR: oficial
+        run: |
+          set -euo pipefail
+          python3 package.py
+          zipalign -p -f 4 build/unsigned.apk build/aligned-oficial.apk
+          zipalign -c -p 4 build/aligned-oficial.apk
+          badging="$(aapt2 dump badging build/aligned-oficial.apk)"
+          grep -Fq "package: name='com.xupertv.ff22.tv'" <<<"$badging"
+
+      - name: Verify no duplicate migrated classes across DEX files
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import subprocess, zipfile
+          from pathlib import Path
+
+          migrated = {
+              "Lcom/xupertv/plus/tv/Timeline;",
+              "Lcom/xupertv/plus/tv/FastTV;",
+              "Lcom/xupertv/plus/tv/Guide;",
+              "Lcom/xupertv/plus/tv/FilmStrip;",
+              "Lrd/Feeds;",
+              "Lrd/Data;",
+          }
+          with zipfile.ZipFile("build/aligned.apk") as zf:
+              for dex in ("classes.dex", "classes2.dex", "classes3.dex", "classes4.dex", "classes5.dex"):
+                  out = Path("build") / f"check_{dex}"
+                  out.write_bytes(zf.read(dex))
+                  classes = set(
+                      line.split("'")[1]
+                      for line in subprocess.check_output(["dexdump", str(out)]).decode("utf-8", errors="replace").splitlines()
+                      if "Class descriptor  :" in line
+                  )
+                  overlap = migrated & classes
+                  if dex == "classes5.dex":
+                      assert overlap == migrated, f"Faltan clases migradas en classes5.dex: {migrated - overlap}"
+                  else:
+                      assert not overlap, f"Clases duplicadas encontradas en {dex}: {overlap}"
+          print("Verificación multi-DEX sin duplicados: OK")
+          PY
