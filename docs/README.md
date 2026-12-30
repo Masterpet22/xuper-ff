@@ -8,3 +8,4 @@ Los archivos guardados aquí **no forman parte del proceso de compilación ni de
 
 - [mejoras-propuestas.md](mejoras-propuestas.md): lista priorizada de recomendaciones técnicas y funcionales para la aplicación.
 - [plan_de_desarrollo.md](plan_de_desarrollo.md): plan detallado por fases para implementar el Punto 1 (rendimiento y estabilidad en Fire TV).
+- [reglas_de_desarrollo.md](reglas_de_desarrollo.md): normas obligatorias de arquitectura, rendimiento, seguridad, UX y pruebas para evolucionar la app sin regresiones.
