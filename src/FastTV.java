@@ -215,6 +215,7 @@ public final class FastTV extends Dialog {
             editing = true;
             edit = target;
             column = 1;
+            FilmStrip.stop(this);
         } else if (dx != 0) {
             if (first || SystemClock.uptimeMillis() - last >= 175L) {
                 long hold = Math.max(0L, e.getEventTime() - e.getDownTime());

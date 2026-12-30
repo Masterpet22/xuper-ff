@@ -41,8 +41,12 @@ class MainActivity extends android.app.Activity {
  NativeTvController nativeTv;
  NativeSlot single;
  android.os.Handler ui;
+ java.util.concurrent.ExecutorService decoderCleanup;
  static class NativeSlot {
   boolean pausedWanted,live,preview,closed;
+  int seekFrames,lastFrames;
+  double seekTarget;
+  org.videolan.libvlc.MediaPlayer player;
   JSONObject input;
   native String url();
   public native double duration();

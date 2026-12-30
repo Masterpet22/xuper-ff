@@ -1,123 +1,75 @@
-# Plan de desarrollo — Punto 3: Mantenibilidad y arquitectura del repositorio
+# Informe de pruebas en Fire TV — APK 2.2p3 → 2.2p4
 
-Este plan detalla la ejecución paso a paso de las mejoras del **Punto 3** de [`mejoras-propuestas.md`](mejoras-propuestas.md), respetando [`reglas_de_desarrollo.md`](reglas_de_desarrollo.md) y [`reglas_de_compilación.md`](reglas_de_compilación.md).
+**Fecha:** 2026-12-30
+**Dispositivo:** Fire TV (modelo AFTSSS, IP `10.0.0.56:5555`)
+**Paquete probado:** `com.xupertv.ffpr.tv`
+**Versión inicial:** `2.2p3` (`versionCode 22`)
+**Versión corregida y verificada:** `2.2p4` (`versionCode 23`, actualización en sitio con `adb install -r` sin desinstalar ni borrar datos)
+**SHA-256 (`2.2p4`):** `267f4b02eca9901ce351eafbce51e041dcddd3312f20a9db096e96c43ff15730`
+**Método:** ADB por Wi-Fi; navegación emulada con `adb shell input keyevent`, capturas `screencap` y trazas `logcat -v threadtime`.
 
-*(Nota: `Guide`, `Feeds` y `FilmStrip` ya fueron migrados a Java durante el Punto 1; este plan completa la migración del reproductor `Timeline` / `FastTV`, desacopla el catálogo RD de `Data.smali` a JSON generado y establece CI automatizado junto a `release-oficial.yml`).*
+## Resultados (verificados en `2.2p4`)
 
----
+| Prueba | Resultado | Evidencia |
+| --- | --- | --- |
+| Actualización en sitio (`2.2p3` → `2.2p4`) | **OK** | `adb install -r` completado con `Success`; se conservaron historial reciente, progreso de reproducción y ajustes. |
+| Inicio de la app y navegación D-pad | **OK** | `MainActivity` abrió y la navegación entre Inicio, Detalle, Reproducción, TV en vivo y Ajustes funcionó sin cierres. |
+| «Ir al minuto» tras >50 s de reproducción (ExoPlayer) | **OK** | Dos saltos consecutivos en *El Grinch* (`00:10:18` → `00:14:28` y `00:14:38` → `00:19:48`) renderizaron el primer cuadro en **1.20 s** y **0.84 s** respectivamente, en el punto exacto, sin pantalla negra de ~10 s ni fallback a VLC. |
+| TV en vivo en modo Fluido (ExoPlayer) | **OK** | *RD: FF A7 TV* (3 ciclos apertura/salida) + *Adoram TV*: video fluido y **0** errores de superficie/decodificador/fatales. |
+| TV en vivo y VOD HEVC en modo Compatible (LibVLC) | **OK** | *El Grinch* (HEVC) y *RD: FF A7 TV* (×3) + *Adoram TV* bajo LibVLC (`VLC_LINES=17` y `VLC_LINES=77`): **0** errores de `unknown buffer`, `queueBuffer failed -22`, `Codec reported err 0xffffffea`, `EGL_BAD_ALLOC`, `cannot create EGL window surface`, `AMediaCodec` ni `BufferQueueProducer`. |
+| Errores fatales / ANR | **No observados** | Sin `FATAL EXCEPTION`, ANR ni `OutOfMemoryError` durante toda la sesión. |
 
-## Objetivos y criterios de éxito
+## Incidencias y resoluciones
 
-1. **Eliminar la edición manual de Smali en el reproductor** migrando `Timeline.smali` y `FastTV*.smali` a Java 8 limpio en `src/`.
-2. **Desacoplar el catálogo de 170 canales de República Dominicana** desde `channels/rd/Data.smali` (~3,100 líneas) hacia un archivo de datos legible `channels/rd/channels.json` + generador automatizado y validador de esquema/streams.
-3. **Aumentar la cobertura de pruebas unitarias** cubriendo `Timeline`, `FastTV`, `channels.json` y el generador de `Data`.
-4. **Automatizar la integración continua (CI)** en GitHub Actions para `push` y `pull_request` (complementando `.github/workflows/release-oficial.yml`) y asegurar soporte completo de `KEY_ALIAS` / `KEY_PASSWORD_FILE` en `build.sh`.
-5. **Mantener el repositorio limpio** (actualizando `.gitignore` y `README.md`) con **0 regresiones** en `tests/check.py`, `tests/navigation.py`, `tests/unit_perf.py` y el APK de pruebas.
+### 1. ADB inicialmente no autorizado — resuelto
 
----
+**Síntoma:** el primer `adb connect` devolvió `unauthorized` y el dispositivo no permitía ejecutar pruebas.
 
-## Estrategia técnica
+**Resolución aplicada:** se aceptó en el Fire TV el aviso de autorización de depuración ADB. Después, `adb devices` mostró el dispositivo como `device` y se pudo continuar. No requirió cambios en la app.
 
-* **Cero duplicación multi-DEX**: cada módulo Smali migrado a Java (`Timeline`, `FastTV`, `rd.Data`) se eliminará de `player/` o `channels/` y se purgará explícitamente de `build/base/smali_classes2/` o `build/base/smali_classes3/` en `build.sh` antes de `apktool b`, empaquetando su `.class` en `classes5.dex` mediante `d8 --min-api 26`.
-* **Datos RD declarativos y reproducibles**: `channels/rd/channels.json` será la única fuente de verdad de los 170 canales RD; un script Python (`scripts/gen_rd_data.py`) validará los datos y generará `build/gen/rd/Data.java` durante `build.sh`, compilándose directamente junto a `src/*.java`.
-* **CI rápido + CI completo**: el workflow `.github/workflows/ci.yml` validará pruebas unitarias, generación de `Data.java`, compilación completa de `build.sh` (canales `pruebas` y `oficial` sin firma) y `zipalign -c` en cada cambio.
+### 2. Errores de superficie/decodificador al salir de reproducción con LibVLC — resuelto y verificado en `2.2p4`
 
----
+**Causa raíz identificada:**
+- En `MainActivity$NativeSlot.releasePlayers()`, al cerrar un reproductor **LibVLC**, el hilo UI llamaba a `vlcPlayer.detachViews()` y luego a `root.removeView(viewport)` (destruyendo inmediatamente la `Surface` nativa del `SurfaceView`) **antes** de ejecutar `vlcPlayer.stop()` de forma asíncrona en `decoderCleanup`.
+- Durante esos milisegundos, `OMX.MTK.VIDEO.DECODER.HEVC`/`AVC` seguía intentando devolver/encolar buffers en la superficie destruida, provocando `getSlotFromBufferLocked: unknown buffer`, `queueBuffer failed in onOutputBufferDrained: -22`, `Codec reported err 0xffffffea`, `AMediaCodec.dequeueInputBuffer failed`, `SurfaceUtils: Failed to disconnect from surface ... err -19` y `EGL_BAD_ALLOC` / `cannot create EGL window surface`.
+- Reproducido en `2.2p3` en el Fire TV (`00:32:07.969` en Logcat).
 
-## Fases de implementación
+**Corrección aplicada:**
+- Se creó [`src/PlayerFix.java`](../src/PlayerFix.java) con `PlayerFix.releaseVlc(...)` y se integró mediante el parche reproducible [`scripts/patch_native_slot.py`](../scripts/patch_native_slot.py) desde [`build.sh`](../build.sh):
+  1. En el hilo UI: desvincula el listener, silencia (`setVolume(0)`), pausa (`pause()`) y oculta el `viewport` fuera de pantalla (`translationX = -10000`, `alpha = 0`) sin destruir todavía la `Surface` ni bloquear la UI.
+  2. En `decoderCleanup`: ejecuta primero `vlcPlayer.stop()` mientras la `Surface` sigue válida para que MediaCodec drene y desconecte limpiamente.
+  3. Después de `stop()`: publica en `host.ui` `detachViews()` y `removeView(viewport)` (con espera acotada de 600 ms en el hilo secundario) y finalmente libera `MediaPlayer`, `Media` y `LibVLC`.
+- Se añadieron pruebas unitarias en [`tests/unit_perf.py`](../tests/unit_perf.py) que validan el orden estricto `pause → stop → detachViews → removeView → release`.
 
-### Fase 1: Migración de `Timeline` y `FastTV` de Smali a Java (`src/Timeline.java`, `src/FastTV.java`) ✅ Completada
-**Estado:** Completada · **Esfuerzo estimado:** medio · **Riesgo:** medio (interacción directa con `MainActivity$NativeSlot` y `FilmStrip`)
+**Verificación en Fire TV (`2.2p4`):**
+- *El Grinch* (HEVC) en modo Compatible (LibVLC) → Atrás: cierre completo en `136 ms` con **0 errores** de superficie/MediaCodec/EGL.
+- TV en vivo (*RD: FF A7 TV* × 3 + *Adoram TV*) en modo Fluido y en modo Compatible (LibVLC): **0 errores** de superficie/MediaCodec/EGL.
 
-**Tareas:**
-- [x] **Migrar `player/com/xupertv/plus/tv/Timeline.smali` → `src/Timeline.java`**:
-   * Replicados `step(long)`, `move(int, int, long, int)`, `adjust(int, int, int, int)` y `time(int)` en Java 8 con total paridad.
-- [x] **Migrar `player/com/xupertv/plus/tv/FastTV*.smali` → `src/FastTV.java`**:
-   * Preservadas las firmas públicas (`starting`, `closing`, `control`), campos públicos (`host`, `slot`, `duration`, `target`), teclas multimedia (`PLAY_PAUSE`, `PLAY`, `PAUSE`, `FF`, `RW`), passthrough de volumen/Home, diálogo de reanudación y selector **Ir al minuto**.
-   * Eliminadas las asignaciones repetitivas de `LinearGradient` y `String[]` en `FastTV$Panel.onDraw()`.
-   * Completadas en `src/Api.java` las declaraciones de `MainActivity`, `MainActivity$NativeSlot` y `NativeTvController.setChrome(boolean)` (retirando el stub de `FastTV`).
-- [x] **Actualizar `build.sh` y `tests/check.py`**:
-   * Eliminado el directorio `player/` con los `.smali` antiguos y añadida en `build.sh` la limpieza explícita de `Timeline.smali` y `FastTV*.smali` en `smali_classes2`, empaquetando `Timeline*.class` y `FastTV*.class` en `classes5.dex`.
-   * Ampliado `tests/check.py` para verificar referencias hacia `MainActivity` y `MainActivity$NativeSlot`.
-- [x] **Verificación**:
-   * Añadidas pruebas de `Timeline`, firmas públicas de `FastTV` y verificación de cero asignaciones de `LinearGradient` en `FastTV$Panel.onDraw()` dentro de `tests/unit_perf.py`; validado con ECJ + `d8` contra Android SDK 36 (`tests/check.py`: **116 referencias DEX verificadas**, `tests/navigation.py` y `tests/unit_perf.py` en `OK`).
+### 3. Pantalla negra momentánea (~10 s) después de «Ir al minuto» — resuelto y verificado en `2.2p4`
 
----
+**Causa raíz identificada:**
+1. **Temporizador erróneo en `MainActivity$NativeSlot.recover()`:** para detectar bloqueos en estado `"connecting"` o `"buffering"`, comparaba `now - started` (tiempo total desde el inicio de la película o canal) en lugar de `now - lastAt` (tiempo desde el último cuadro/actividad).
+   - Al superar **45 s** de reproducción en VOD (`buffer 10 s + 35 s`, exactamente como en el `00:00:46` del reporte inicial) o **18 s** en TV en vivo, cualquier seek («Ir al minuto», `+10 s`, `-10 s`) que pusiera a ExoPlayer brevemente en `"buffering"` hacía que `recover()` matara a ExoPlayer en `< 600 ms` y disparara `fallback()` hacia LibVLC, causando la pantalla negra de ~10 s.
+2. **Pérdida de `seekTarget` en `fallback()`:** al dispararse `fallback()` durante un seek pendiente, guardaba `position()` (posición anterior) en lugar de `seekTarget`, reiniciando el video fuera del minuto elegido.
+3. **`lastAt` obsoleto al reanudar/buscar y contención de `FilmStrip`:** `pause(false)` y `queueSeek(double)` no refrescaban `lastAt`, `queueSeek` no invocaba `vlcPlayer.setTime()` de inmediato en modo LibVLC y `FastTV` no cancelaba `FilmStrip` al entrar en el selector «Ir al minuto».
 
-### Fase 2: Desacoplar el catálogo RD de `Data.smali` a `channels/rd/channels.json` + generador ✅ Completada
-**Estado:** Completada · **Esfuerzo estimado:** medio · **Riesgo:** bajo-medio
+**Corrección aplicada:**
+- En [`scripts/patch_native_slot.py`](../scripts/patch_native_slot.py) y [`src/PlayerFix.java`](../src/PlayerFix.java):
+  - `recover()` ahora mide el tiempo de `"connecting"`/`"buffering"` contra `lastAt` tanto en VOD como en TV en vivo.
+  - `pause(false)` y `queueSeek(double)` refrescan `lastAt = System.currentTimeMillis()`.
+  - `queueSeek(double)` delega a `PlayerFix.seekVlc(...)` para aplicar `setTime()` inmediato cuando LibVLC ya es buscable.
+  - `fallback()` usa `PlayerFix.fallbackPosition(this)` para preservar `seekTarget` si existía un seek pendiente.
+- En [`src/FastTV.java`](../src/FastTV.java): al entrar en modo `editing` («Ir al minuto»), detiene `FilmStrip.stop(this)` de inmediato para evitar contención de red/CPU con FFmpeg.
 
-**Tareas:**
-- [x] **Extraer los canales de `channels/rd/Data.smali` a `channels/rd/channels.json`**:
-   * Extraídos exactamente los **169 canales** dominicanos mediante simulación exacta del bytecode de `Data.list()` (169 IDs únicos con prefijo `87871`, 169 `tvg_id` únicos, 100 % HTTPS `.m3u8`).
-- [x] **Crear generador y validador `scripts/gen_rd_data.py`**:
-   * Valida formato JSON, campos requeridos (`id`, `name`, `url`, `tvg_id`, `logo`), unicidad de `id` y `tvg_id`, prefijo `87871` y validez de URLs antes de generar `build/gen/rd/Data.java`.
-- [x] **Crear auditor de streams `scripts/check_rd_streams.py`**:
-   * Modo offline (por defecto) valida esquema y sintaxis de `channels/rd/channels.json`; modo online (`--online`) audita disponibilidad HTTP en paralelo bajo demanda sin bloquear el build.
-- [x] **Integrar en `build.sh` y retirar `channels/rd/Data.smali` y `src/RdApi.java`**:
-   * Actualizado `build.sh` para purgar `rd/Data.smali` y `rd/Feeds*.smali` de `smali_classes3`, ejecutar `scripts/gen_rd_data.py`, compilar `build/gen/rd/Data.java` con ECJ y empaquetar `build/out/rd/Data.class` en `classes5.dex`.
-   * Actualizados `tests/check.py` (verifica `Lrd/Data;` y `Lrd/Feeds;` en `classes5.dex`, **115 referencias verificadas**) y `tests/unit_perf.py` (genera y compila `Data.java` real desde `channels.json`).
+**Verificación en Fire TV (`2.2p4`):**
+- Reproducción de *El Grinch* > 50 s (superando el antiguo umbral de 45 s) seguida de dos saltos con «Ir al minuto»:
+  - Salto 1 (`00:10:18` → `00:14:28`): primer cuadro renderizado en **1.20 s** (`pts` exacto en `00:14:28`), HUD confirmó `14:33 / -1:30:22`.
+  - Salto 2 (`00:14:38` → `00:19:48`): primer cuadro renderizado en **0.84 s** (`pts` exacto en `00:19:48`).
+- ExoPlayer permaneció activo sin `Release` ni `fallback` a VLC.
 
----
+## Datos de prueba y cierre
 
-### Fase 3: Ampliación de pruebas automatizadas (`tests/`) ✅ Completada
-**Estado:** Completada · **Esfuerzo estimado:** bajo-medio · **Riesgo:** bajo
-
-**Tareas:**
-- [x] **Consolidar y ampliar la cobertura en `tests/unit_perf.py`**:
-   * Pruebas exhaustivas de `Timeline` (`step` en todos los umbrales, `move` con límites `0..duration-1`, `adjust` en H/M/S con *wrap-around* hacia adelante y atrás, `time` en valores negativos, `0` y `> 1 h 55 min`).
-   * Pruebas de comportamiento de `FastTV` y `FastTV$Panel`: `control("seek", ...)`, `starting()` (con `saved > 5` y deduplicación en `seen`), `closing()`, `dispatchKeyEvent` en timeline, **Ir al minuto**, teclas multimedia (`FF`, `RW`, `MEDIA_PAUSE`, `MEDIA_PLAY_PAUSE`), *passthrough* de volumen y renderizado de `Panel.onDraw()`.
-   * Pruebas negativas y positivas de `scripts/gen_rd_data.py` y `channels/rd/channels.json` (169 canales válidos, rechazo de lista vacía, prefijo inválido, HTTP sin HTTPS, URL no `.m3u8` e `id`/`tvg_id` duplicados).
-- [x] **Hacer `tests/navigation.py` portable**:
-   * Usa `ECJ` cuando está definido en el entorno (como en `build.sh`) y recurre automáticamente a `javac --release 8` cuando se ejecuta de forma independiente.
-   * Verificado localmente sin `ECJ`: `tests/navigation.py`, `scripts/check_rd_streams.py` y `tests/unit_perf.py` en `OK`.
-
----
-
-### Fase 4: Integración continua (CI) en GitHub Actions y endurecimiento de `build.sh` ✅ Completada
-**Estado:** Completada · **Esfuerzo estimado:** bajo-medio · **Riesgo:** bajo
-
-**Tareas:**
-- [x] **Alinear `build.sh` con `.github/workflows/release-oficial.yml`**:
-   * Confirmado el soporte de `KEY_ALIAS` (`--ks-key-alias`) y `KEY_PASSWORD_FILE` (`--key-pass`) en `build.sh`, y añadido `python3 scripts/check_rd_streams.py` en la fase previa a la generación de `Data.java`.
-- [x] **Crear `.github/workflows/ci.yml`**:
-   * Disparadores automáticos en `push` y `pull_request` hacia `main` con permisos mínimos (`contents: read`) y `concurrency` con cancelación en vuelo.
-   * Ejecuta pruebas independientes (`scripts/check_rd_streams.py`, `tests/navigation.py`, `tests/unit_perf.py`), configura Java 21 + Android SDK 36 + Apktool 2.11.1 + ECJ 3.39.0, compila y verifica el canal `pruebas`, valida metadatos del canal `oficial` y comprueba con `dexdump` que no existan clases migradas duplicadas entre `classes.dex`..`classes4.dex` y `classes5.dex`.
-- [x] **Limpieza de `.gitignore` y documentación**:
-   * Añadidos `__pycache__/` y `*.pyc` a `.gitignore`.
-   * Actualizado `README.md` con la arquitectura Java/JSON actual (`src/`, `channels/rd/channels.json`, `scripts/`, `tests/`, `docs/`) y el uso de `BUILD_FLAVOR`.
-
----
-
-### Fase 5: Verificación integral y compilación de APK de pruebas `2.2p3` ✅ Completada (pruebas, multi-DEX y APK `2.2p3`)
-**Estado:** Completada en código, pruebas automatizadas, verificación multi-DEX y APK `2.2p3` (validación manual en Fire TV físico pendiente de hardware) · **Esfuerzo estimado:** bajo · **Riesgo:** bajo
-
-**Tareas:**
-- [x] **Compilación y verificación completa**:
-   * Compilado y firmado `build/Xuper-FF-2.2p3-FireTV-pruebas.apk` (`BUILD_FLAVOR=pruebas`, `com.xupertv.ffpr.tv`, `VERSION_NAME=2.2p3`, `VERSION_CODE=22`) con `keystore-pruebas.jks`.
-   * Verificado con `scripts/check_rd_streams.py` (**169 canales RD válidos**), `tests/check.py` (**115 referencias DEX verificadas**), `tests/navigation.py` (`OK`), `tests/unit_perf.py` (`OK`), `apksigner verify --verbose` (v2/v3), `zipalign -c -p 4`, `aapt2 dump badging` (`versionCode='22'`, `versionName='2.2p3'`), SHA-256 (`ead5564ad6663e3488620c5a0c595c55f2057bb1b5d39a831e0623a674afc10f`) y comprobación multi-DEX con `dexdump` (**6/6 clases migradas en `classes5.dex`, 0 duplicadas en `classes.dex`..`classes4.dex`**).
-- [ ] **Checklist de regresión en Fire TV físico**:
-   * Actualizar *in-place* con `adb install -r build/Xuper-FF-2.2p3-FireTV-pruebas.apk`.
-   * Comprobar que los **169 canales RD** cargan y reproducen igual que antes.
-   * Comprobar que el reproductor **FastTV** (reanudación, avance progresivo, Ir al minuto, miniaturas `FilmStrip` y teclas multimedia) funciona sin errores en `adb logcat`.
-
----
-
-## Orden recomendado de ejecución
-
-| Orden | Fase | Estado | Impacto en mantenibilidad | Dependencias |
-| :---: | --- | --- | --- | --- |
-| 1 | **Fase 1** (`Timeline` y `FastTV` a Java) | ✅ Completada | Elimina ~2,600 líneas de Smali en `player/` | Ninguna |
-| 2 | **Fase 2** (`channels.json` + generador RD) | ✅ Completada | Elimina ~3,100 líneas de `Data.smali` y facilita actualizar canales | Ninguna |
-| 3 | **Fase 3** (Ampliación de pruebas en `tests/`) | ✅ Completada | Protege `Timeline`, `FastTV` y catálogo RD contra regresiones | Fases 1 y 2 |
-| 4 | **Fase 4** (CI en GitHub Actions + `build.sh` + `.gitignore`) | ✅ Completada | Validación automática en cada push/PR y alineación con release oficial | Fases 1–3 |
-| 5 | **Fase 5** (APK de pruebas `2.2p3` y verificación) | ✅ Completada (pruebas y APK) / ⏳ Fire TV físico | Confirma paridad binaria y funcional tras la refactorización | Fases 1–4 |
-
----
-
-## Riesgos y mitigaciones
-
-* **Colisión de clases en `classes2.dex` / `classes3.dex` vs `classes5.dex`**: `build.sh` debe borrar explícitamente `Timeline.smali`, `FastTV*.smali` de `smali_classes2` y `Data.smali` de `smali_classes3` antes de `apktool b`, verificando luego con `dexdump` que no haya duplicados.
-* **Diferencias sutiles al portar `FastTV` desde Smali**: reconstruir `FastTV` y `FastTV$Panel` método por método a partir del Smali actual preservando exactamente colores, coordenadas, temporizadores (`0xaf` ms, `0x1770` ms) y firmas públicas.
-* **Tamaño de método `<clinit>` / `list()` al generar `Data.java` con 170 canales**: un arreglo de 170×5 strings cabe con holgura en un método Java (< 15 KB de bytecode frente al límite de 64 KB), y el generador incluirá verificación de compilación real con `ecj` + `d8`.
-* **Compatibilidad de `release-oficial.yml`**: no romper ninguna variable ni ruta esperada por el workflow oficial existente (`build/Xuper-FF-${VERSION_NAME}-FireTV-oficial.apk`, `BUILD_FLAVOR`, `VERSION_NAME`, `VERSION_CODE`, `KEYSTORE`, `PASSWORD_FILE`, `KEY_ALIAS`, `KEY_PASSWORD_FILE`).
+- Se restauró el ajuste **Vídeo · Fluido** tras la prueba directa en modo Compatible (LibVLC), dejando la configuración original intacta.
+- Se conservó el paquete `com.xupertv.ffpr.tv` actualizado a `2.2p4` (`versionCode 23`) sin borrar datos de usuario.
+- Se eliminó el archivo temporal `/data/local/tmp/scr.png` y se detuvo la app con `am force-stop com.xupertv.ffpr.tv`.
+- Para cerrar la sesión de pruebas, desactivar **Depuración ADB** en las opciones de desarrollador del Fire TV.

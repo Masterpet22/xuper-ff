@@ -211,7 +211,9 @@ public class Environment {
     "android/os/Looper.java": """
 package android.os;
 public class Looper {
-    public static Looper getMainLooper() { return new Looper(); }
+    private static final Looper MAIN = new Looper();
+    public static Looper getMainLooper() { return MAIN; }
+    public static Looper myLooper() { return null; }
 }
 """,
     "android/os/Handler.java": """
@@ -321,11 +323,18 @@ public class KeyEvent {
     public long getDownTime() { return 1000L; }
 }
 """,
+    "android/view/ViewParent.java": """
+package android.view;
+public interface ViewParent {}
+""",
     "android/view/View.java": """
 package android.view;
 import android.content.Context;
 public class View {
     public int invalidations = 0;
+    public float tx = 0f;
+    public float alpha = 1f;
+    public ViewParent parent;
     private final Context ctx = new Context();
     public View(Context c) {}
     public Context getContext() { return ctx; }
@@ -335,9 +344,28 @@ public class View {
     public int getHeight() { return 720; }
     public void setScaleX(float v) {}
     public void setScaleY(float v) {}
+    public void setTranslationX(float v) { tx = v; }
     public void setTranslationY(float v) {}
+    public void setAlpha(float v) { alpha = v; }
+    public ViewParent getParent() { return parent; }
     public void setSystemUiVisibility(int v) {}
     protected void onDraw(android.graphics.Canvas c) {}
+}
+""",
+    "android/view/ViewGroup.java": """
+package android.view;
+import android.content.Context;
+public class ViewGroup extends View implements ViewParent {
+    public ViewGroup(Context c) { super(c); }
+    public void removeView(View v) { if (v != null && v.parent == this) v.parent = null; }
+}
+""",
+    "android/widget/FrameLayout.java": """
+package android.widget;
+import android.content.Context;
+import android.view.ViewGroup;
+public class FrameLayout extends ViewGroup {
+    public FrameLayout(Context c) { super(c); }
 }
 """,
     "org/json/JSONArray.java": """
@@ -1306,14 +1334,94 @@ public class SuiteTv {
         assert pausedArg[0] == null;
     }
 
+    static void testPlayerFix() throws Exception {
+        final java.util.List<String> log = java.util.Collections.synchronizedList(new java.util.ArrayList<String>());
+        org.videolan.libvlc.MediaPlayer mp = new org.videolan.libvlc.MediaPlayer() {
+            public void setEventListener(EventListener l) { log.add("listener:" + l); }
+            public int setVolume(int v) { log.add("vol:" + v); return 0; }
+            public void pause() { log.add("pause"); }
+            public void stop() { log.add("stop"); }
+            public void detachViews() { log.add("detach"); }
+            public void release() { log.add("mp.release"); }
+            public boolean isSeekable() { return true; }
+            public long setTime(long t) { log.add("seek:" + t); return t; }
+        };
+        org.videolan.libvlc.Media media = new org.videolan.libvlc.Media() {
+            public void release() { log.add("media.release"); }
+        };
+        org.videolan.libvlc.LibVLC engine = new org.videolan.libvlc.LibVLC() {
+            public void release() { log.add("vlc.release"); }
+        };
+        final android.widget.FrameLayout root = new android.widget.FrameLayout(null) {
+            public void removeView(android.view.View v) {
+                log.add("removeView");
+                super.removeView(v);
+            }
+        };
+        android.widget.FrameLayout viewport = new android.widget.FrameLayout(null);
+        viewport.parent = root;
+
+        MainActivity host = new MainActivity();
+        host.ui = new android.os.Handler(android.os.Looper.getMainLooper());
+        host.decoderCleanup = java.util.concurrent.Executors.newSingleThreadExecutor();
+        try {
+            PlayerFix.releaseVlc(host, mp, media, engine, viewport);
+            host.decoderCleanup.shutdown();
+            assert host.decoderCleanup.awaitTermination(3, java.util.concurrent.TimeUnit.SECONDS);
+        } finally {
+            host.decoderCleanup.shutdownNow();
+        }
+        assert viewport.tx == -10000f && viewport.alpha == 0f;
+        assert viewport.parent == null;
+        int iPause = log.indexOf("pause");
+        int iStop = log.indexOf("stop");
+        int iDetach = log.indexOf("detach");
+        int iRemove = log.indexOf("removeView");
+        int iRel = log.indexOf("mp.release");
+        int iMed = log.indexOf("media.release");
+        int iVlc = log.indexOf("vlc.release");
+        assert iPause >= 0 && iStop > iPause && iDetach > iStop && iRemove > iDetach
+            && iRel > iRemove && iMed > iRel && iVlc > iMed : "Orden incorrecto: " + log;
+
+        // fallbackPosition preserva seekTarget pendiente
+        MainActivity.NativeSlot slot = new MainActivity.NativeSlot() {
+            public double position() { return 46.0; }
+        };
+        slot.seekTarget = 178.0;
+        assert PlayerFix.fallbackPosition(slot) == 178.0;
+        slot.seekTarget = 0.0;
+        assert PlayerFix.fallbackPosition(slot) == 46.0;
+
+        // seekVlc ejecuta setTime inmediato cuando es seekable y marca seekFrames >= 0
+        slot.player = mp;
+        slot.lastFrames = 42;
+        slot.seekFrames = -1;
+        log.clear();
+        PlayerFix.seekVlc(slot, 125.0);
+        assert slot.seekFrames == 42 && log.contains("seek:125000");
+
+        // seekVlc deja seekFrames = -1 cuando todavía no es seekable
+        slot.player = new org.videolan.libvlc.MediaPlayer() {
+            public boolean isSeekable() { return false; }
+        };
+        slot.seekFrames = -1;
+        PlayerFix.seekVlc(slot, 125.0);
+        assert slot.seekFrames == -1;
+
+        // isStallExpired evalúa correctamente el umbral sobre lastAt
+        assert !PlayerFix.isStallExpired(50000L, 48000L, 45000L);
+        assert PlayerFix.isStallExpired(100000L, 50000L, 45000L);
+    }
+
     public static void main(String[] args) throws Exception {
         rd.SuiteFeeds.run();
         testTimeline();
         testFastTV();
+        testPlayerFix();
         testPanels();
         testGuide();
         testFilmStrip();
-        System.out.println("Pruebas de rendimiento (Panels, Feeds, Guide, FilmStrip, Timeline, FastTV): OK");
+        System.out.println("Pruebas de rendimiento (Panels, Feeds, Guide, FilmStrip, Timeline, FastTV, PlayerFix): OK");
     }
 }
 """
@@ -1488,7 +1596,7 @@ def main() -> None:
         verify_bytecode(out_real)
 
         # 2. Compilar y ejecutar la suite de comportamiento con stubs no nativos
-        for name in ("Panels.java", "SearchHistory.java", "Backup.java", "Timeline.java", "FastTV.java", "Guide.java", "FilmStrip.java", "FFmpegSession.java", "FFmpegKitConfig.java", "FFmpegKit.java"):
+        for name in ("Panels.java", "SearchHistory.java", "Backup.java", "Timeline.java", "FastTV.java", "PlayerFix.java", "Guide.java", "FilmStrip.java", "FFmpegSession.java", "FFmpegKitConfig.java", "FFmpegKit.java", "MediaPlayer.java", "Media.java", "LibVLC.java"):
             shutil.copy(SRC / name, test_src / name)
         shutil.copy(SRC / "Feeds.java", test_src / "Feeds.java")
 
@@ -1498,16 +1606,18 @@ def main() -> None:
                 return f"{ret} {sig} {{}}"
             if ret == "boolean":
                 return f"{ret} {sig} {{ return false; }}"
-            if ret in ("int", "double"):
+            if ret in ("int", "double", "long"):
                 return f"{ret} {sig} {{ return 0; }}"
             return f"{ret} {sig} {{ return null; }}"
 
-        api_non_native = re.sub(
-            r"\bnative\s+([\w<>\[\]]+)\s+([\w$]+\([^)]*\))\s*;",
-            unnative,
-            (SRC / "Api.java").read_text(encoding="utf-8"),
-        )
-        (test_src / "Api.java").write_text(api_non_native, encoding="utf-8")
+        for stub_name in ("Api.java", "MediaPlayer.java", "Media.java", "LibVLC.java"):
+            src_text = (SRC / stub_name).read_text(encoding="utf-8")
+            non_native = re.sub(
+                r"\bnative\s+([\w<>\[\]]+)\s+([\w$]+\([^)]*\))\s*;",
+                unnative,
+                src_text,
+            )
+            (test_src / stub_name).write_text(non_native, encoding="utf-8")
         (test_src / "Data.java").write_text(MOCK_DATA, encoding="utf-8")
         (test_src / "SuiteFeeds.java").write_text(SUITE_FEEDS, encoding="utf-8")
         (test_src / "SuiteTv.java").write_text(SUITE_TV, encoding="utf-8")
