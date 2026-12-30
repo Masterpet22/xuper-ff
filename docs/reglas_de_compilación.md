@@ -81,7 +81,9 @@ export BUILD_FLAVOR="oficial"
 export VERSION_NAME="2.2.1"
 export VERSION_CODE="21"
 export KEYSTORE="$HOME/.keys/xuper-ff/keystore-oficial.jks"
-export PASSWORD_FILE="$HOME/.keys/xuper-ff/oficial.pass"
+export PASSWORD_FILE="$HOME/.keys/xuper-ff/oficial-store.pass"
+export KEY_ALIAS="alias-oficial"
+export KEY_PASSWORD_FILE="$HOME/.keys/xuper-ff/oficial-key.pass"
 bash build.sh
 
 # Para canal Pruebas:
@@ -89,9 +91,30 @@ export BUILD_FLAVOR="pruebas"
 export VERSION_NAME="2.2p1"
 export VERSION_CODE="20"
 export KEYSTORE="$HOME/.keys/xuper-ff/keystore-pruebas.jks"
-export PASSWORD_FILE="$HOME/.keys/xuper-ff/pruebas.pass"
+export PASSWORD_FILE="$HOME/.keys/xuper-ff/pruebas-store.pass"
+export KEY_ALIAS="alias-pruebas"
+export KEY_PASSWORD_FILE="$HOME/.keys/xuper-ff/pruebas-key.pass"
 bash build.sh
 ```
+
+`PASSWORD_FILE` contiene la contraseña del almacén; `KEY_PASSWORD_FILE` contiene la de la clave privada y `KEY_ALIAS` selecciona la clave. Si almacén y clave usan la misma contraseña, ambos archivos pueden tener el mismo contenido. No agregues ninguno de estos archivos al repositorio.
+
+## 5. Releases oficiales mediante GitHub Actions
+
+El workflow manual `.github/workflows/release-oficial.yml` compila, prueba, firma y publica una release estable desde `main`. Solo permite ejecutarlo a `Siricksahv` y `Masterpet22`. No requiere aprobación de otra persona; cada operador confirma en el formulario que la revisión ya se validó en un Fire TV físico.
+
+Configura el entorno de GitHub `official-release` para permitir despliegues únicamente desde la rama `main`, sin revisores obligatorios. Añade estos secretos **al entorno**, no al repositorio:
+
+| Secreto | Valor |
+| --- | --- |
+| `OFFICIAL_KEYSTORE_BASE64` | Contenido Base64 del keystore oficial |
+| `OFFICIAL_STORE_PASSWORD` | Contraseña del almacén |
+| `OFFICIAL_KEY_ALIAS` | Alias exacto de la clave oficial |
+| `OFFICIAL_KEY_PASSWORD` | Contraseña de la clave privada |
+
+El keystore debe ser el mismo que firmó `v2.2.0`; el workflow compara el certificado de esa release con el APK nuevo y se detiene si no coinciden. No generes una clave sustituta para `com.xupertv.ff22.tv`, porque los usuarios no podrían actualizar la app instalada. Conserva además una copia de respaldo cifrada.
+
+En **Actions → Release oficial (Fire TV) → Run workflow**, selecciona `main`, indica `version_name` y `version_code` crecientes (el primer valor sugerido es `2.2.1` / `21`) y confirma la validación física. El workflow rechaza versiones repetidas o con código menor o igual al último publicado por este flujo, ejecuta las pruebas del build, verifica firma, certificado, alineación y metadatos, y publica el APK en Releases. Solo las cuentas autorizadas que además tengan permiso de escritura en el repositorio pueden iniciar el workflow.
 
 ### Orden estricto del proceso de compilación
 1. **Verificar integridad de la base**: validar el SHA-256 de `build/base.apk` antes de desensamblar.
@@ -124,7 +147,7 @@ bash build.sh
 
 ---
 
-## 5. Instalación en paralelo y actualización en Fire TV (ADB)
+## 6. Instalación en paralelo y actualización en Fire TV (ADB)
 
 ### Instalar ambos canales en paralelo por primera vez
 ```bash
@@ -149,7 +172,7 @@ adb install -r Xuper-FF-2.2.1-FireTV-pruebas.apk
 
 ---
 
-## 6. Control de versiones por canal
+## 7. Control de versiones por canal
 
 Mantener actualizadas estas reglas al preparar una nueva compilación:
 

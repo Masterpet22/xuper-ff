@@ -43,7 +43,14 @@ python3 package.py
 zipalign -p -f 4 build/unsigned.apk build/aligned.apk
 if [[ -n "${KEYSTORE:-}" ]]; then
   OUT_APK="build/Xuper-FF-${VERSION_NAME}-FireTV-${BUILD_FLAVOR}.apk"
-  apksigner sign --ks "$KEYSTORE" --ks-pass "file:${PASSWORD_FILE:?ruta al archivo de contraseña}" --v4-signing-enabled false --out "$OUT_APK" build/aligned.apk
+  SIGN_ARGS=(sign --ks "$KEYSTORE" --ks-pass "file:${PASSWORD_FILE:?ruta al archivo de contraseña}" --v4-signing-enabled false)
+  if [[ -n "${KEY_ALIAS:-}" ]]; then
+    SIGN_ARGS+=(--ks-key-alias "$KEY_ALIAS")
+  fi
+  if [[ -n "${KEY_PASSWORD_FILE:-}" ]]; then
+    SIGN_ARGS+=(--key-pass "file:$KEY_PASSWORD_FILE")
+  fi
+  apksigner "${SIGN_ARGS[@]}" --out "$OUT_APK" build/aligned.apk
   apksigner verify --verbose "$OUT_APK"
   zipalign -c -p 4 "$OUT_APK"
   if command -v aapt2 >/dev/null 2>&1; then
