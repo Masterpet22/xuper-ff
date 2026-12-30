@@ -4,22 +4,24 @@ Este documento recopila las recomendaciones técnicas y funcionales identificada
 
 ---
 
-## 1. Rendimiento y estabilidad en Fire TV (prioridad alta)
+## 1. Rendimiento y estabilidad en Fire TV (prioridad alta) ✅ Completado
 
-1. **Caché en disco y reintento inteligente para EPG y canales RD**
-   * **Guía EPG (`ui/com/xupertv/plus/tv/Guide.smali`)**: actualmente descarga y descomprime en memoria `epg_ripper_DO1.xml.gz` (hasta 8 MB) en cada sesión sin persistencia local ni validación HTTP (`ETag` / `If-Modified-Since`). Guardar el archivo en `getCacheDir()` y validar frescura antes de descargar acelerará el arranque de *TV en vivo* y reducirá el consumo de memoria y ancho de banda.
-   * **Lista de canales RD (`channels/rd/Feeds.smali` y `Feeds$1.smali`)**: el temporizador de espera de 12 horas (`next`) se actualiza antes de completar la descarga de `do.m3u`. Si la app arranca sin conexión o la petición falla, no vuelve a reintentar durante 12 horas. Debe aplicarse el enfriamiento de 12 h solo tras una actualización exitosa y usar un reintento corto (*backoff*) cuando haya error de red, además de evitar hilos concurrentes duplicados.
+*Implementado y verificado en la rama `rendimiento` siguiendo [`plan_de_desarrollo.md`](plan_de_desarrollo.md) (incluyendo compilación y verificación del APK de pruebas `com.xupertv.ffpr.tv` v`2.2p1`).*
 
-2. **Optimización de `FilmStrip` para servidores lentos y poca RAM**
-   * **Persistencia de caché por URL (`ui/com/xupertv/plus/tv/FilmStrip.smali`)**: la caché de miniaturas (`LinkedHashMap`) se crea y destruye junto con cada instancia del diálogo `FastTV`. Mantener una caché acotada asociada a la URL del vídeo evitaría volver a ejecutar `FFmpegKit` sobre los mismos segundos al cerrar y reabrir la barra de avance.
-   * **Cortocircuito ante URLs incompatibles**: cuando un servidor no permite *seeking* rápido o falla de forma repetida (`fail`), `FilmStrip` vuelve a lanzar procesos FFmpeg (hasta 6.5 s de timeout cada uno) en cada desplazamiento. Deshabilitar temporalmente las solicitudes para esa URL tras varios fallos consecutivos evitará saturar la CPU y red del Fire TV.
+- [x] **1. Caché en disco y reintento inteligente para EPG y canales RD**
+   * **Guía EPG (`src/Guide.java`, antes `ui/com/xupertv/plus/tv/Guide.smali`)**: migrada a Java con caché en disco (`epg_do.xml.gz` + `epg_do.meta`, TTL de 3 h), validación HTTP condicional (`ETag` / `If-Modified-Since` / `304`), respaldo offline y parseo en streaming con límite de bytes.
+   * **Lista de canales RD (`src/Feeds.java`, antes `channels/rd/Feeds*.smali`)**: migrada a Java con control de concurrencia (`refreshing`), enfriamiento de 12 h solo en descargas exitosas, *backoff* incremental (2 → 5 → 15 min) ante errores y caché en disco (`rd_feeds.m3u`).
 
-3. **Eliminación de asignaciones y redibujados innecesarios en `Panels.java`**
-   * **Formateo de fechas en `onDraw` (`src/Panels.java`)**: `drawList()` crea una nueva instancia de `SimpleDateFormat` y `Locale` por cada evento deportivo visible en cada fotograma, generando basura innecesaria para el *Garbage Collector*. Debe reutilizarse una única instancia.
-   * **Invalidación continua con HUD activo (`src/Panels.java`)**: en `sync()`, `if (hud) v.invalidate();` provoca redibujados constantes mientras el menú en reproducción está visible. Basta con invalidar cuando cambie el segundo de reproducción o el estado de foco/botones.
+- [x] **2. Optimización de `FilmStrip` para servidores lentos y poca RAM**
+   * **Persistencia de caché por URL (`src/FilmStrip.java`, antes `ui/com/xupertv/plus/tv/FilmStrip*.smali`)**: migrado a Java con caché LRU compartida por URL (16 entradas en modo normal / 8 en modo ligero), cuantización de 5 s, reutilización de `RectF` y limpieza de archivos huérfanos `frame-*.jpg`.
+   * **Cortocircuito ante URLs incompatibles**: tras 3 fallos consecutivos se bloquea temporalmente la URL (LRU acotado a 10 URLs) para evitar relanzar `FFmpegKit`.
 
-4. **Protecciones contra `NullPointerException` en transiciones rápidas (`src/Panels.java`)**
-   * Proteger los accesos `v.c.getDetail().getKind()` (en `menu()` y `select()`) y `c.getPlayer().getName()` (en `controls()`) contra valores `null` para evitar cierres inesperados cuando el controlador nativo cambia de pantalla o cierra el reproductor en paralelo.
+- [x] **3. Eliminación de asignaciones y redibujados innecesarios en `Panels.java`**
+   * **Formateo de fechas en `onDraw` (`src/Panels.java`)**: `sportDate` (`SimpleDateFormat`) y `sportTime` (`Date`) reutilizables sin asignaciones por fotograma en `drawList()`.
+   * **Invalidación continua con HUD activo (`src/Panels.java`)**: `hudState()` + `hudSig` en `sync()` invalidan solo cuando cambia el segundo de reproducción, estado o ranuras/audio en Multivista.
+
+- [x] **4. Protecciones contra `NullPointerException` en transiciones rápidas (`src/Panels.java`)**
+   * Protegidos `getDetail()`, `getPlayer()`, `getMultiSlot0/1()`, `getPrefs()`, `getMetadata()`, `getKind()`, `getName()` y `getKey()` ante valores `null`, cerrando `details` limpiamente si desaparece la ficha.
 
 ---
 
