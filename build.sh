@@ -33,10 +33,10 @@ rm -f build/base/smali_classes3/rd/Data.smali build/base/smali_classes3/rd/Feeds
 cp -R ui build/base/smali_classes4
 cat src/ffTitles.smali >>build/base/smali/com/xupertv/plus/tv/NativeTvController.smali
 python3 scripts/patch_native_slot.py
-java -jar "$APKTOOL" b build/base -o build/assembled.apk
 mkdir -p build/out build/dex build/gen
 python3 scripts/check_rd_streams.py
-python3 scripts/gen_rd_data.py build/gen/rd/Data.java
+python3 scripts/gen_rd_data.py build/gen/rd/Data.java --asset build/base/assets/rd.json
+java -jar "$APKTOOL" b build/base -o build/assembled.apk
 java -jar "$ECJ" -8 -warn:none -encoding UTF-8 -bootclasspath "$ANDROID_JAR" -d build/out src/*.java build/gen/rd/Data.java
 d8 --min-api 26 --lib "$ANDROID_JAR" --classpath build/out --output build/dex build/out/com/xupertv/plus/tv/Panels*.class build/out/com/xupertv/plus/tv/SearchHistory*.class build/out/com/xupertv/plus/tv/Backup*.class build/out/com/xupertv/plus/tv/Timeline*.class build/out/com/xupertv/plus/tv/FastTV*.class build/out/com/xupertv/plus/tv/PlayerFix*.class build/out/com/xupertv/plus/tv/PlayerControls*.class build/out/com/xupertv/plus/tv/Guide*.class build/out/com/xupertv/plus/tv/FilmStrip*.class build/out/rd/Data.class build/out/rd/Feeds*.class
 python3 tests/check.py

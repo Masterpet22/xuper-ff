@@ -101,11 +101,49 @@ def generate(src_path: Path = DEFAULT_SRC, out_path: Path = DEFAULT_OUT) -> int:
     return len(channels)
 
 
+def generate_asset(src_path: Path = DEFAULT_SRC, asset_path: Path | None = None) -> int:
+    channels = load_and_validate(src_path)
+    if asset_path is None:
+        return len(channels)
+    items = [
+        {
+            "kind": "live",
+            "name": "RD: FF " + entry["name"],
+            "id": entry["id"],
+            "category": "79147",
+            "poster": entry["logo"],
+            "extension": "m3u8",
+            "countryCode": "DO",
+        }
+        for entry in channels
+    ]
+    # Cinema.smali lee assets/rd.json con BufferedReader.readLine(), por eso debe ir en una sola línea.
+    single_line = json.dumps(items, ensure_ascii=False, separators=(",", ":"))
+    assert "\n" not in single_line and "\r" not in single_line
+    asset_path.parent.mkdir(parents=True, exist_ok=True)
+    asset_path.write_text(single_line + "\n", encoding="utf-8")
+    return len(items)
+
+
 def main() -> None:
-    out_path = Path(sys.argv[1]) if len(sys.argv) > 1 else DEFAULT_OUT
-    src_path = Path(sys.argv[2]) if len(sys.argv) > 2 else DEFAULT_SRC
+    args = sys.argv[1:]
+    asset_path = None
+    positional = []
+    i = 0
+    while i < len(args):
+        if args[i] == "--asset" and i + 1 < len(args):
+            asset_path = Path(args[i + 1])
+            i += 2
+        else:
+            positional.append(args[i])
+            i += 1
+    out_path = Path(positional[0]) if len(positional) > 0 else DEFAULT_OUT
+    src_path = Path(positional[1]) if len(positional) > 1 else DEFAULT_SRC
     count = generate(src_path, out_path)
     print(f"Generado {out_path} con {count} canales RD")
+    if asset_path is not None:
+        acount = generate_asset(src_path, asset_path)
+        print(f"Generado {asset_path} con {acount} canales RD")
 
 
 if __name__ == "__main__":

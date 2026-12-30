@@ -23,9 +23,12 @@ import org.json.JSONObject;
 public final class Feeds {
     static final String SOURCE_URL = "https://iptv-org.github.io/iptv/countries/do.m3u";
     static final String CACHE_FILE = "rd_feeds.m3u";
+    static final String SIG_FILE = "rd_catalog.sig";
+    static final String LIVE_CACHE_FILE = "xuper-get_live_streams.json";
     static final long SUCCESS_TTL_MS = 12L * 60L * 60L * 1000L;
     static final long[] BACKOFF_MS = { 2L * 60L * 1000L, 5L * 60L * 1000L, 15L * 60L * 1000L };
     static final int MAX_BYTES = 0x7d000;
+    static final int MAX_LIVE_CACHE_BYTES = 32 * 1024 * 1024;
 
     static final Map<String, String> urls = new ConcurrentHashMap<>();
     static final Map<String, String> seeds = new LinkedHashMap<>();
@@ -88,8 +91,21 @@ public final class Feeds {
         if ("live".equals(kind)) merge(arr);
     }
 
-    public static void merge(JSONArray arr) {
+    static boolean isRdEntry(JSONObject obj) {
+        if (obj == null) return false;
+        String sid = obj.optString("stream_id");
+        if (sid != null && sid.startsWith("87871")) return true;
+        String xid = obj.optString("xuper_id");
+        return xid != null && xid.startsWith("ffrd87871");
+    }
+
+    static void mergeRowsOnly(JSONArray arr) {
         if (arr == null) return;
+        for (int i = arr.length() - 1; i >= 0; i--) {
+            if (isRdEntry(arr.optJSONObject(i))) {
+                arr.remove(i);
+            }
+        }
         HashSet<String> existing = new HashSet<>();
         for (int i = 0; i < arr.length(); i++) {
             JSONObject obj = arr.optJSONObject(i);
@@ -102,7 +118,99 @@ public final class Feeds {
             } catch (Exception ignored) {
             }
         }
+    }
+
+    public static void merge(JSONArray arr) {
+        if (arr == null) return;
+        mergeRowsOnly(arr);
         refresh();
+    }
+
+    static String catalogSignature() {
+        long h = 0xcbf29ce484222325L;
+        for (String row : rows) {
+            for (int i = 0; i < row.length(); i++) {
+                h ^= row.charAt(i);
+                h *= 0x100000001b3L;
+            }
+        }
+        return rows.size() + ":" + Long.toHexString(h);
+    }
+
+    public static synchronized boolean syncCatalogFiles(File cacheDir, File filesDir) {
+        if (cacheDir == null || filesDir == null) return false;
+        String sig = catalogSignature();
+        File sigFile = new File(cacheDir, SIG_FILE);
+        if (sig.equals(readSmallText(sigFile))) return false;
+
+        List<File> targets = new ArrayList<>();
+        File rootLive = new File(new File(filesDir, "catalog"), LIVE_CACHE_FILE);
+        if (rootLive.isFile()) targets.add(rootLive);
+        File[] children = filesDir.listFiles();
+        if (children != null) {
+            for (File child : children) {
+                if (child != null && child.isDirectory()) {
+                    File subLive = new File(new File(child, "catalog"), LIVE_CACHE_FILE);
+                    if (subLive.isFile()) targets.add(subLive);
+                }
+            }
+        }
+        boolean patchedAny = false;
+        for (File target : targets) {
+            if (patchLiveCacheFile(target)) patchedAny = true;
+        }
+        writeAtomicText(sigFile, sig);
+        return patchedAny;
+    }
+
+    static boolean patchLiveCacheFile(File target) {
+        long len = target.length();
+        if (len <= 0 || len > MAX_LIVE_CACHE_BYTES) return false;
+        try {
+            StringBuilder sb = new StringBuilder((int) len);
+            try (BufferedReader r = new BufferedReader(new InputStreamReader(new FileInputStream(target), "UTF-8"))) {
+                char[] buf = new char[8192];
+                int n;
+                while ((n = r.read(buf)) > 0) sb.append(buf, 0, n);
+            }
+            JSONArray arr = new JSONArray(sb.toString());
+            mergeRowsOnly(arr);
+            return writeAtomicText(target, arr.toString());
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    static String readSmallText(File file) {
+        if (!file.isFile() || file.length() <= 0 || file.length() > 256) return "";
+        try (BufferedReader r = new BufferedReader(new InputStreamReader(new FileInputStream(file), "UTF-8"))) {
+            String line = r.readLine();
+            return line == null ? "" : line.trim();
+        } catch (Exception ignored) {
+            return "";
+        }
+    }
+
+    static boolean writeAtomicText(File target, String text) {
+        File parent = target.getParentFile();
+        if (parent != null && !parent.exists()) parent.mkdirs();
+        File tmp = new File(parent, target.getName() + ".tmp");
+        try {
+            try (Writer w = new OutputStreamWriter(new FileOutputStream(tmp), "UTF-8")) {
+                w.write(text);
+            }
+            if (!tmp.renameTo(target)) {
+                if (target.exists()) target.delete();
+                if (!tmp.renameTo(target)) {
+                    tmp.delete();
+                    return false;
+                }
+            }
+            return true;
+        } catch (Exception ignored) {
+            tmp.delete();
+            return false;
+        }
     }
 
     public static String url(String kind, String streamId) {

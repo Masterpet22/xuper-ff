@@ -58,7 +58,7 @@ def main():
             path = item.filename
             if path.startswith("META-INF/") and path.upper().endswith((".SF", ".RSA", ".DSA", ".EC", ".MF")):
                 continue
-            data = (src if path in {"classes.dex", "classes2.dex", "classes3.dex", "classes4.dex"} else orig).read(path)
+            data = (src if path in {"classes.dex", "classes2.dex", "classes3.dex", "classes4.dex", "assets/rd.json"} else orig).read(path)
             if path == "AndroidManifest.xml":
                 data = patch_manifest(data, package_name, version_name, version_code)
             out.writestr(item, data)

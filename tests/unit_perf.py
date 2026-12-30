@@ -393,6 +393,7 @@ public class JSONArray {
         return o == null ? "" : String.valueOf(o);
     }
     public JSONArray put(Object o) { list.add(o); return this; }
+    public Object remove(int i) { return (i >= 0 && i < list.size()) ? list.remove(i) : null; }
     public String toString() {
         StringBuilder sb = new StringBuilder("[");
         for (int i = 0; i < list.size(); i++) {
@@ -557,13 +558,51 @@ public class SuiteFeeds {
         Feeds.next = System.currentTimeMillis() + 60_000L;
 
         JSONArray arr = new JSONArray();
-        arr.put(new JSONObject().put("stream_id", "87871000000002").put("name", "Existing"));
+        arr.put(new JSONObject().put("stream_id", "10001").put("name", "ESPN HD"));
+        arr.put(new JSONObject().put("stream_id", "87871000000002").put("name", "ExistingOld"));
+        arr.put(new JSONObject().put("stream_id", "87871999999999").put("name", "RD: FF DeadChannel"));
         Feeds.mergeKind("movie", arr);
-        assert arr.length() == 1;
-        Feeds.mergeKind("live", arr);
         assert arr.length() == 3;
+        Feeds.mergeKind("live", arr);
+        assert arr.length() == 4;
+        assert "10001".equals(arr.optJSONObject(0).optString("stream_id"));
         assert "RD: FF Canal Uno".equals(arr.optJSONObject(1).optString("name"));
         assert "79147".equals(arr.optJSONObject(1).optString("category_id"));
+        assert "RD: FF Canal Dos".equals(arr.optJSONObject(2).optString("name"));
+        assert "RD: FF Canal Tres".equals(arr.optJSONObject(3).optString("name"));
+
+        // Sincronización automática del caché en disco tras actualización en sitio
+        File syncCache = Files.createTempDirectory("feeds_sync_cache").toFile();
+        File syncFiles = Files.createTempDirectory("feeds_sync_files").toFile();
+        try {
+            File catDir = new File(syncFiles, "catalog");
+            catDir.mkdirs();
+            File liveFile = new File(catDir, Feeds.LIVE_CACHE_FILE);
+            JSONArray stale = new JSONArray();
+            stale.put(new JSONObject().put("stream_id", "10001").put("name", "ESPN HD"));
+            stale.put(new JSONObject().put("stream_id", "87871999999999").put("name", "RD: FF DeadChannel"));
+            Feeds.writeAtomicText(liveFile, stale.toString());
+            assert Feeds.syncCatalogFiles(syncCache, syncFiles);
+            assert !Feeds.syncCatalogFiles(syncCache, syncFiles);
+            StringBuilder synced = new StringBuilder();
+            try (BufferedReader br = new BufferedReader(new InputStreamReader(new java.io.FileInputStream(liveFile), "UTF-8"))) {
+                String ln;
+                while ((ln = br.readLine()) != null) synced.append(ln);
+            }
+            JSONArray reloaded = new JSONArray(synced.toString());
+            assert reloaded.length() == 4;
+            assert "10001".equals(reloaded.optJSONObject(0).optString("stream_id"));
+            assert "RD: FF Canal Uno".equals(reloaded.optJSONObject(1).optString("name"));
+        } finally {
+            for (File f : syncCache.listFiles()) f.delete();
+            syncCache.delete();
+            File catDir = new File(syncFiles, "catalog");
+            if (catDir.isDirectory()) {
+                for (File f : catDir.listFiles()) f.delete();
+                catDir.delete();
+            }
+            syncFiles.delete();
+        }
 
         assert Feeds.url("movie", "87871000000001") == null;
         assert Feeds.url("live", "99999000000001") == null;
@@ -1257,9 +1296,88 @@ public class SuiteTv {
     }
 
     static void testGuide() throws Exception {
-        assert "telesistema11".equals(Guide.channel("RD: FF Telesistema HD"));
-        assert "cdn".equals(Guide.channel("DO - CDN 37 FHD"));
+        // Canales dominicanos: Guide.source(...) y Guide.channel(...)
+        assert "antena7".equals(Guide.source("Canal.7.de.Antena.Latina.(República.Dominicana).do"));
         assert "antena7".equals(Guide.source("Antena.Latina.do"));
+        assert "antena7".equals(Guide.channel("RD: FF Antena 7"));
+        assert "antena7".equals(Guide.channel("RD: FF Antena 7 HD"));
+        assert "antena7".equals(Guide.channel("DO - Canal 7 Antena Latina SD"));
+
+        assert "telesistema11".equals(Guide.source("Canal.Telesistema.11.(República.Dominicana).do"));
+        assert "telesistema11".equals(Guide.channel("RD: FF Telesistema HD"));
+        assert "telesistema11".equals(Guide.channel("DO - Telesistema Canal 11 HD"));
+
+        assert "telemicro".equals(Guide.source("Canal.5.de.República.Dominicana.(Telemicro).do"));
+        assert "telemicro".equals(Guide.channel("RD: FF Telemicro HD"));
+        assert "telemicro".equals(Guide.channel("RD | Telemicro Canal 5 FHD"));
+
+        assert "colorvision".equals(Guide.source("Canal.9.de.Color.Visión.(República.Dominicana).do"));
+        assert "colorvision".equals(Guide.channel("RD: FF Color Vision"));
+        assert "colorvision".equals(Guide.channel("DO: Color Visión Canal 9 HD"));
+
+        assert "cdn".equals(Guide.source("Canal.37.de.República.Dominicana.(CDN).do"));
+        assert "cdn".equals(Guide.channel("RD: FF CDN HD"));
+        assert "cdn".equals(Guide.channel("DO - CDN 37 FHD"));
+        assert "cdn".equals(Guide.channel("DO - CDN 37 Noticias HD"));
+
+        assert "cdndeportes".equals(Guide.source("Canal.CDN.Deportes.do"));
+        assert "cdndeportes".equals(Guide.channel("RD: CDN SportsMax HD"));
+
+        assert "teleantillas".equals(Guide.source("Canal.2.de.República.Dominicana.(Teleantillas).do"));
+        assert "teleantillas".equals(Guide.channel("DO: Teleantillas Canal 2 HD"));
+
+        assert "digital15".equals(Guide.source("Canal.15.(Digital.Quince.Telemicro).(República.Dominicana).do"));
+        assert "digital15".equals(Guide.channel("RD: Digital Quince HD"));
+        assert "digital15".equals(Guide.channel("RD: Canal 15 Digital"));
+
+        assert "telecentro".equals(Guide.source("Canal.Telecentro.(13.de.República.Dominicana).do"));
+        assert "telecentro".equals(Guide.channel("RD: Telecentro Canal 13 HD"));
+
+        assert "teleuniverso".equals(Guide.source("Canal.29.de.TeleUniverso.(República.Dominicana).do"));
+        assert "teleuniverso".equals(Guide.channel("RD: Teleuniverso Canal 29 HD"));
+
+        assert "teleunion".equals(Guide.source("Canal.Teleunion.(República.Dominicana).do"));
+        assert "teleunion".equals(Guide.channel("RD: Teleunión 16 TV"));
+
+        assert "televisiondominicana".equals(Guide.source("Canal.Televisión.Dominicana.do"));
+        assert "televisiondominicana".equals(Guide.channel("TV Dominicana HD"));
+
+        // Canales de cable incluidos en epg_ripper_DO1.xml.gz
+        assert "eentertainment".equals(Guide.source("Canal.E!.Entertainment.Television.(República.Dominicana).do"));
+        assert "eentertainment".equals(Guide.channel("LAT: E! Entertainment HD"));
+        assert "eentertainment".equals(Guide.channel("E! HD Latino"));
+        assert "espn".equals(Guide.channel("ESPN 1 HD Norte"));
+        assert "espn2".equals(Guide.channel("ESPN 2 (1080p) [Sur]"));
+        assert "hbo".equals(Guide.channel("HBO HD Latino"));
+        assert "tnt".equals(Guide.channel("TNT HD Sur"));
+        assert "tntseries".equals(Guide.channel("TNT Series HD"));
+        assert "tntnovelas".equals(Guide.channel("TNT Novelas HD"));
+        assert "discoveryhomehealth".equals(Guide.channel("Discovery H&H HD"));
+        assert "nationalgeographic".equals(Guide.channel("Nat Geo HD"));
+        assert "history".equals(Guide.channel("History Channel HD"));
+        assert "history2".equals(Guide.channel("H2 HD"));
+        assert "warnertv".equals(Guide.channel("Warner Channel HD"));
+        assert "sony".equals(Guide.channel("Canal Sony HD"));
+        assert "universaltv".equals(Guide.channel("Universal Channel HD"));
+        assert "nickjr".equals(Guide.channel("Nick Jr. HD"));
+        assert "nickelodeon".equals(Guide.channel("Nick HD"));
+        assert "ae".equals(Guide.channel("A&E Mundo HD"));
+
+        // Guardas contra falsos positivos
+        assert !"universaltv".equals(Guide.channel("RD: FF Imagen Universal TV"));
+        assert !"televisiondominicana".equals(Guide.channel("RD: FF Tele Dominicana TV"));
+        assert !"mtv".equals(Guide.channel("RD: FF Adoram TV"));
+        assert !"mtv".equals(Guide.channel("RD: FF CromTV"));
+        assert !"telemicro".equals(Guide.channel("Telemicro Internacional"));
+        assert !"hbo".equals(Guide.channel("HBO 2 HD"));
+        assert !"hbo".equals(Guide.channel("HBO Plus HD"));
+        assert !"golden".equals(Guide.channel("Golden Edge HD"));
+        assert !"universaltv".equals(Guide.channel("Universal Cinema HD"));
+        assert !"telemicro".equals(Guide.channel("Canal 5"));
+        assert !"colorvision".equals(Guide.channel("Canal 9"));
+        assert !"telecentro".equals(Guide.channel("Canal 13"));
+        assert !"tnt".equals(Guide.channel("TNT Sports HD"));
+        assert !"espn".equals(Guide.channel("ESPN Deportes HD"));
         assert "".equals(Guide.channel(null));
 
         long now = 1767052800000L;
@@ -1607,13 +1725,32 @@ public class SuiteTv {
         assert !PlayerControls.allowZap(1100L, 1000L);
         assert PlayerControls.allowZap(1250L, 1000L);
 
-        // Consulta de programa actual en Guide
+        // Consulta de programa actual en Guide para múltiples formatos de nombre RD
         Guide g = new Guide();
-        Guide.Show show = new Guide.Show("Noticias 7", 1000L, 5000L);
-        g.slots.put("antena7", Collections.singletonList(show));
+        g.slots.put("antena7", Collections.singletonList(new Guide.Show("Noticias 7", 1000L, 5000L)));
+        g.slots.put("cdn", Collections.singletonList(new Guide.Show("Despierta con CDN", 1000L, 5000L)));
+        g.slots.put("colorvision", Collections.singletonList(new Guide.Show("Hoy Mismo", 1000L, 5000L)));
+        g.slots.put("telemicro", Collections.singletonList(new Guide.Show("De Extremo a Extremo", 1000L, 5000L)));
+        g.slots.put("telesistema11", Collections.singletonList(new Guide.Show("Telenoticias", 1000L, 5000L)));
+        g.slots.put("digital15", Collections.singletonList(new Guide.Show("Show del Mediodía", 1000L, 5000L)));
+        g.slots.put("universaltv", Collections.singletonList(new Guide.Show("Law & Order", 1000L, 5000L)));
+
         Guide.Show found = PlayerControls.currentShow(g, ch1, 3000L);
         assert found != null && "Noticias 7".equals(found.title);
         assert PlayerControls.currentShow(g, ch1, 6000L) == null;
+
+        MockItem chCdn = new MockItem("live", "RD: FF CDN HD", "live-cdn", false, 0, 0);
+        MockItem chColor = new MockItem("live", "RD: FF Color Vision", "live-color", false, 0, 0);
+        MockItem chTelemicro = new MockItem("live", "RD: FF Telemicro HD", "live-t5", false, 0, 0);
+        MockItem chTs11 = new MockItem("live", "DO - Telesistema Canal 11 SD", "live-ts11", false, 0, 0);
+        MockItem chDig15 = new MockItem("live", "RD: Digital Quince HD", "live-d15", false, 0, 0);
+        MockItem chUnrelated = new MockItem("live", "RD: FF Imagen Universal TV", "live-iutv", false, 0, 0);
+        assert "Despierta con CDN".equals(PlayerControls.currentShow(g, chCdn, 3000L).title);
+        assert "Hoy Mismo".equals(PlayerControls.currentShow(g, chColor, 3000L).title);
+        assert "De Extremo a Extremo".equals(PlayerControls.currentShow(g, chTelemicro, 3000L).title);
+        assert "Telenoticias".equals(PlayerControls.currentShow(g, chTs11, 3000L).title);
+        assert "Show del Mediodía".equals(PlayerControls.currentShow(g, chDig15, 3000L).title);
+        assert PlayerControls.currentShow(g, chUnrelated, 3000L) == null;
 
         // Menú rápido: calidad y modo de vídeo
         assert PlayerControls.nextQualityHeight(PlayerControls.QUALITY_AUTO) == 720;
@@ -1763,6 +1900,8 @@ def verify_packaging() -> None:
     except AssertionError:
         failed_flavor = True
     assert failed_flavor
+    pkg_source = (ROOT / "package.py").read_text(encoding="utf-8")
+    assert '"assets/rd.json"' in pkg_source, "package.py debe empaquetar assets/rd.json regenerado desde assembled.apk"
 
 
 def verify_rd_generator(tmp_path: Path) -> None:
@@ -1773,6 +1912,24 @@ def verify_rd_generator(tmp_path: Path) -> None:
 
     valid_rows = gen_mod.load_and_validate(CHANNELS_JSON)
     assert len(valid_rows) == 169, f"Esperados 169 canales RD, encontrados {len(valid_rows)}"
+    names = {r["name"] for r in valid_rows}
+    for required in ("Antena 7", "Antena 7 HD", "CDN HD", "Color Vision", "Telemicro HD", "Telesistema 11"):
+        assert required in names, f"Falta canal nacional RD con EPG: {required}"
+    for removed in ("Bani Vision", "Naranja TV", "TV Canal Sur"):
+        assert removed not in names, f"Canal caído no debió permanecer en channels.json: {removed}"
+
+    asset_out = tmp_path / "rd.json"
+    asset_count = gen_mod.generate_asset(CHANNELS_JSON, asset_out)
+    assert asset_count == 169, f"Esperados 169 en rd.json, encontrados {asset_count}"
+    asset_lines = asset_out.read_text(encoding="utf-8").splitlines()
+    assert len(asset_lines) == 1, "assets/rd.json debe ocupar una sola línea para BufferedReader.readLine()"
+    import json as _json
+    asset_items = _json.loads(asset_lines[0])
+    assert len(asset_items) == 169
+    asset_names = {x["name"] for x in asset_items}
+    assert "RD: FF CDN HD" in asset_names and "RD: FF Color Vision" in asset_names and "RD: FF Telemicro HD" in asset_names
+    assert "RD: FF Bani Vision" not in asset_names
+    assert asset_items[0]["kind"] == "live" and asset_items[0]["category"] == "79147" and asset_items[0]["countryCode"] == "DO"
 
     bad_cases = [
         [],

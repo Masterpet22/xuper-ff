@@ -27,7 +27,27 @@ public final class Panels {
         if(p==null){
             p=new Panels();states.put(v,p);
             android.content.Context ctx=v.getContext();
-            if(ctx!=null){java.io.File dir=ctx.getCacheDir();rd.Feeds.init(dir);Guide.init(dir);}
+            if(ctx!=null){
+                final java.io.File cacheDir=ctx.getCacheDir();
+                final java.io.File filesDir=ctx.getFilesDir();
+                rd.Feeds.init(cacheDir);
+                Guide.init(cacheDir);
+                if(filesDir!=null&&v.c!=null){
+                    final Cinema host=v;
+                    final NativeTvController ctrl=v.c;
+                    new Thread(new Runnable(){
+                        @Override public void run(){
+                            if(rd.Feeds.syncCatalogFiles(cacheDir,filesDir)){
+                                ((View)host).post(new Runnable(){
+                                    @Override public void run(){
+                                        try{ctrl.reloadLibrary();}catch(Exception ignored){}
+                                    }
+                                });
+                            }
+                        }
+                    },"FF-RD-Sync").start();
+                }
+            }
         }
         return p;
     }

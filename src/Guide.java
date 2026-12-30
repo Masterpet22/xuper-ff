@@ -21,6 +21,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.regex.Pattern;
 import java.util.zip.GZIPInputStream;
 import javax.xml.parsers.SAXParserFactory;
 import org.xml.sax.Attributes;
@@ -38,6 +39,111 @@ public final class Guide {
     static final String META_FILE = "epg_do.meta";
 
     static volatile File defaultCacheDir;
+
+    private static final Pattern MARKS = Pattern.compile("\\p{M}");
+    private static final Pattern NON_ALNUM = Pattern.compile("[^a-z0-9]");
+    private static final Pattern SRC_DO_SUFFIX = Pattern.compile("(?i)\\.\\(Rep[uú]blica\\.Dominicana\\)\\.do$");
+    private static final Pattern SRC_CANAL_PREFIX = Pattern.compile("(?i)^Canal\\.");
+    private static final Pattern SRC_DO_TAIL = Pattern.compile("(?i)\\.do$");
+    private static final Pattern CH_COUNTRY_PREFIX = Pattern.compile("(?i)^(?:RD|DO|DOM|LAT|LA|MX|CO|AR|CL|PE|VE|US|ES)\\s*[:|\\-\u2013\u2014]+\\s*");
+    private static final Pattern CH_DO_SPACE_PREFIX = Pattern.compile("(?i)^(?:RD|DO)\\s+");
+    private static final Pattern CH_FF_PREFIX = Pattern.compile("(?i)^FF\\s+");
+    private static final Pattern CH_BRACKET_TAGS = Pattern.compile(
+        "(?i)\\s*[\\(\\[](?:1080p|720p|576p|480p|360p|FHD|UHD|HD|SD|4K|HEVC|H\\.?265|H\\.?264|LAT|LATINO|ESP|ES|DO|RD|SUR|NORTE|PAN|BACKUP|GEO[- ]?BLOCKED|NOT\\s+24/7)[\\)\\]]");
+    private static final Pattern CH_TRAILING_TAG = Pattern.compile(
+        "(?i)\\s+(?:FHD|UHD|HD|SD|4K|1080P|720P|576P|480P|HEVC|H265|LATINO|LAT|NORTE|SUR|PAN|RD|DO)$");
+    private static final Map<String, String> ALIASES = buildAliases();
+
+    private static Map<String, String> buildAliases() {
+        Map<String, String> m = new HashMap<>(128);
+        // Canales nacionales dominicanos en epg_ripper_DO1.xml.gz
+        putAliases(m, "antena7",
+            "antena7hd", "antena7sd", "antena7fhd", "antena7tv",
+            "antenalatina", "antenalatina7", "antena7canal7", "canal7antena", "canal7antenalatina");
+        putAliases(m, "telesistema11",
+            "telesistema", "telesistema11hd", "telesistema11sd", "telesistemahd",
+            "telesistemacanal11", "canal11telesistema", "telesistematv");
+        putAliases(m, "telemicro",
+            "telemicro5", "telemicrohd", "telemicrosd", "telemicrofhd",
+            "telemicrocanal5", "canal5telemicro", "telemicrotv");
+        putAliases(m, "colorvision",
+            "colorvision9", "colorvisionhd", "colorvisionsd", "colorvisionfhd",
+            "colorvisioncanal9", "canal9colorvision", "colorvisiontv");
+        putAliases(m, "cdn",
+            "cdn37", "cdnhd", "cdnsd", "cdnfhd", "cdn37hd", "cdn37sd",
+            "cdncanal37", "canal37cdn", "cdnnoticias", "cdn37noticias", "cdntv");
+        putAliases(m, "cdndeportes",
+            "cdndeporteshd", "cdndeportessd", "cdnsportsmax", "cdnsportsmaxhd", "cdn37deportes");
+        putAliases(m, "teleantillas",
+            "teleantillas2", "teleantillashd", "teleantillassd",
+            "teleantillascanal2", "canal2teleantillas", "teleantillastv");
+        putAliases(m, "digital15",
+            "digital15hd", "digital15sd", "digitalquince", "digital15telemicro",
+            "digital15canal15", "canal15digital", "canal15digitalquince", "canal15digitalquincetelemicro");
+        putAliases(m, "telecentro",
+            "telecentro13", "telecentrohd", "telecentrosd",
+            "telecentrocanal13", "canal13telecentro", "telecentrotv");
+        putAliases(m, "teleuniverso",
+            "teleuniverso29", "teleuniversohd", "teleuniversosd",
+            "teleuniversocanal29", "canal29teleuniverso", "teleuniversotv");
+        putAliases(m, "teleunion",
+            "teleunion16", "teleunion16tv", "teleunionhd", "teleunionsd",
+            "teleunioncanal16", "canal16teleunion", "teleuniontv");
+        putAliases(m, "televisiondominicana",
+            "tvdominicana", "televisiondominicanahd", "tvdominicanahd");
+
+        // Canales de cable incluidos en epg_ripper_DO1.xml.gz (catálogo general de TV en vivo)
+        putAliases(m, "ae", "aemundo", "aetv", "aechannel", "aehd");
+        putAliases(m, "amc", "amchd", "amctv");
+        putAliases(m, "animalplanet", "animalplanethd", "discoveryanimalplanet");
+        putAliases(m, "axn", "axnhd", "canalaxn");
+        putAliases(m, "cartoonnetwork", "cartoonnetworkhd", "cartoonnetworktv");
+        putAliases(m, "cartoonito", "cartoonitohd");
+        putAliases(m, "cinecanal", "cinecanalhd");
+        putAliases(m, "cinemax", "cinemaxhd");
+        putAliases(m, "comedycentral", "comedycentralhd");
+        putAliases(m, "discoverychannel", "discovery", "discoveryhd", "discoverychannelhd", "discoverytv");
+        putAliases(m, "discoveryhomehealth", "discoveryhh", "homehealth", "homeandhealth", "discoveryhomeandhealth", "discoveryhyh");
+        putAliases(m, "discoverykids", "discoverykidshd", "dkids");
+        putAliases(m, "disneychannel", "disney", "disneyhd", "disneychannelhd");
+        putAliases(m, "eentertainment", "e", "eentertainmenttelevision", "eentertainmenttv", "canaleentertainment");
+        putAliases(m, "espn", "espn1", "espn1hd", "espnhd");
+        putAliases(m, "espn2", "espn2hd", "espndos");
+        putAliases(m, "espn3", "espn3hd", "espntres");
+        putAliases(m, "espn4", "espn4hd", "espncuatro");
+        putAliases(m, "espn5", "espn5hd", "espncinco");
+        putAliases(m, "espn6", "espn6hd", "espnseis");
+        putAliases(m, "fx", "fxhd");
+        putAliases(m, "golden", "goldenhd");
+        putAliases(m, "hbo", "hbo1", "hbohd");
+        putAliases(m, "history", "historychannel", "thehistorychannel", "history1", "historyhd", "canalhistory");
+        putAliases(m, "history2", "h2", "h2hd", "historychannel2", "history2hd");
+        putAliases(m, "lifetime", "lifetimehd");
+        putAliases(m, "mtv", "mtvhd");
+        putAliases(m, "nationalgeographic", "natgeo", "natgeohd", "natgeochannel", "nationalgeographicchannel", "nationalgeographichd");
+        putAliases(m, "nickelodeon", "nick", "nickhd", "nickelodeonhd");
+        putAliases(m, "nickjr", "nickjunior", "nickjrhd", "nickjuniorhd");
+        putAliases(m, "sony", "sonychannel", "sonytv", "canalsony", "sonyentertainment", "sonyentertainmenttelevision", "sonyhd");
+        putAliases(m, "space", "canalspace", "spacehd", "spacetv");
+        putAliases(m, "starchannel", "starchannelhd", "canalstar");
+        putAliases(m, "tcm", "tcmclassic", "tcmclassicmovies", "tcmhd");
+        putAliases(m, "telemundo", "telemundohd");
+        putAliases(m, "tlc", "discoverytlc", "tlchd");
+        putAliases(m, "tnt", "tnthd", "canaltnt");
+        putAliases(m, "tntnovelas", "tntnovelashd");
+        putAliases(m, "tntseries", "tntserieshd");
+        putAliases(m, "universaltv", "universal", "universalchannel", "universaltvhd", "universalhd");
+        putAliases(m, "univision", "univisionhd");
+        putAliases(m, "usanetwork", "usatv", "usanetworkhd", "usahd");
+        putAliases(m, "warnertv", "warner", "warnerchannel", "warnerhd", "warnerchannelhd", "warnertvhd");
+        return m;
+    }
+
+    private static void putAliases(Map<String, String> map, String canonical, String... aliases) {
+        for (String alias : aliases) {
+            map.put(alias, canonical);
+        }
+    }
 
     public static class Show {
         public String title;
@@ -94,41 +200,48 @@ public final class Guide {
 
     static String norm(String s) {
         if (s == null) return "";
-        return Normalizer.normalize(s, Normalizer.Form.NFD)
-            .replaceAll("\\p{M}", "")
-            .toLowerCase(Locale.ROOT)
-            .replaceAll("[^a-z0-9]", "");
+        String nfd = Normalizer.normalize(s, Normalizer.Form.NFD);
+        String noMarks = MARKS.matcher(nfd).replaceAll("");
+        return NON_ALNUM.matcher(noMarks.toLowerCase(Locale.ROOT)).replaceAll("");
     }
 
     static String source(String s) {
         if (s == null) return "";
-        s = s.replace(".(República.Dominicana).do", "")
-            .replaceFirst("^Canal\\.", "")
-            .replaceFirst("\\.do$", "");
+        s = SRC_DO_SUFFIX.matcher(s).replaceFirst("");
+        s = SRC_CANAL_PREFIX.matcher(s).replaceFirst("");
+        s = SRC_DO_TAIL.matcher(s).replaceFirst("");
         s = norm(s);
+        if (s.contains("cdndeportes")) return "cdndeportes";
         if (s.contains("teleantillas")) return "teleantillas";
-        if (s.contains("digitalquince")) return "digital15";
+        if (s.contains("digitalquince") || s.contains("digital15")) return "digital15";
         if (s.contains("telemicro")) return "telemicro";
         if (s.contains("antenalatina")) return "antena7";
+        if (s.contains("telesistema")) return "telesistema11";
         if (s.contains("colorvision")) return "colorvision";
         if (s.contains("telecentro")) return "telecentro";
         if (s.contains("teleuniverso")) return "teleuniverso";
+        if (s.contains("teleunion")) return "teleunion";
+        if (s.contains("televisiondominicana")) return "televisiondominicana";
+        if (s.contains("eentertainment")) return "eentertainment";
         if (s.startsWith("37de")) return "cdn";
         return s;
     }
 
     public static String channel(String s) {
         if (s == null) return "";
-        s = s.replaceFirst("(?i)^(RD|DO)\\s*[:| -]+\\s*", "")
-            .replaceFirst("(?i)^FF ", "")
-            .replaceFirst("(?i)\\s+(FHD|HD|SD|4K)$", "");
+        s = s.trim();
+        s = CH_COUNTRY_PREFIX.matcher(s).replaceFirst("");
+        s = CH_DO_SPACE_PREFIX.matcher(s).replaceFirst("");
+        s = CH_FF_PREFIX.matcher(s).replaceFirst("");
+        s = CH_BRACKET_TAGS.matcher(s).replaceAll("");
+        String prev;
+        do {
+            prev = s;
+            s = CH_TRAILING_TAG.matcher(s).replaceFirst("").trim();
+        } while (!s.equals(prev));
         s = norm(s);
-        if (s.equals("telesistema")) return "telesistema11";
-        if (s.equals("cdn37")) return "cdn";
-        if (s.equals("colorvision9")) return "colorvision";
-        if (s.equals("teleuniverso29")) return "teleuniverso";
-        if (s.equals("antena7hd")) return "antena7";
-        return s;
+        String mapped = ALIASES.get(s);
+        return mapped != null ? mapped : s;
     }
 
     public static Guide download() throws Exception {

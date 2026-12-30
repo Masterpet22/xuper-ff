@@ -98,13 +98,6 @@
     "logo": "https://i.imgur.com/I2wRq88.png"
   },
   {
-    "id": "87871274079704",
-    "name": "Bani Vision",
-    "url": "https://videostream.shockmedia.com.ar/hls/banivision/banivision.m3u8",
-    "tvg_id": "BaniVision.do@HD",
-    "logo": "https://www.banivision.com/wp-content/uploads/2023/04/Bani-Vision-Favicon.png"
-  },
-  {
     "id": "87871504755352",
     "name": "Bebeto TV",
     "url": "https://cloud5.livescast.com:19360/bebetotv/bebetotv.m3u8",
@@ -203,6 +196,13 @@
     "logo": "https://i.imgur.com/DEUR7mB.png"
   },
   {
+    "id": "87871115507945",
+    "name": "CDN HD",
+    "url": "https://cdn4.wind.do/streams/cdn37/cdn37_master.m3u8",
+    "tvg_id": "CDN.do@HD",
+    "logo": "https://i.imgur.com/eQyjIgf.png"
+  },
+  {
     "id": "87871580965939",
     "name": "Cenovision HD",
     "url": "https://5790d294af2dc.streamlock.net/cenovision/cenovision/playlist.m3u8",
@@ -285,6 +285,13 @@
     "url": "https://ss2.tvrdomi.com:1936/colometv/colometv/playlist.m3u8",
     "tvg_id": "ColomeTV.do@HD",
     "logo": "https://colometv.com/assets/images/logo.png"
+  },
+  {
+    "id": "87871482204915",
+    "name": "Color Vision",
+    "url": "https://cdn4.wind.do/streams/colorvision/colorvision_master.m3u8",
+    "tvg_id": "ColorVision.do@SD",
+    "logo": "https://i.imgur.com/rkgWToA.jpg"
   },
   {
     "id": "87871331047138",
@@ -630,13 +637,6 @@
     "logo": "https://www.vivalivetv.com/public/files/shows/0/1/3759-294x165-FFFFFF.jpg"
   },
   {
-    "id": "87871982945192",
-    "name": "Naranja TV",
-    "url": "https://cdn.streamingcpanel.com:3526/live/teleraiceslive.m3u8",
-    "tvg_id": "NaranjaTV.do@SD",
-    "logo": "https://i.imgur.com/g7iFN3s.png"
-  },
-  {
     "id": "87871654037606",
     "name": "Navarrete Television",
     "url": "https://cnn.hostlagarto.com/ntvnavarrete/index.m3u8",
@@ -938,6 +938,13 @@
     "logo": "https://imgur.com/Ck2NL0t.png"
   },
   {
+    "id": "87871139404694",
+    "name": "Telemicro HD",
+    "url": "https://cdn4.wind.do/streams/telemicro/telemicro_1080.m3u8",
+    "tvg_id": "Telemicro.do@HD",
+    "logo": "https://i.imgur.com/WhgySAk.png"
+  },
+  {
     "id": "87871880257670",
     "name": "Telenews TV",
     "url": "https://stream1.28tv.online/TeleNewsCanal40/index.m3u8",
@@ -1069,13 +1076,6 @@
     "url": "https://59d39900ebfb8.streamlock.net/tv10sanjuan/tv10sanjuan/playlist.m3u8",
     "tvg_id": "TV10SanJuan.do@SD",
     "logo": "https://i.imgur.com/e2BXUdH.png"
-  },
-  {
-    "id": "87871631936593",
-    "name": "TV Canal Sur",
-    "url": "https://streamtvs.tvcanalsur.com.do/hls/stream.m3u8",
-    "tvg_id": "TVCanalSur.do@SD",
-    "logo": ""
   },
   {
     "id": "87871270501269",
