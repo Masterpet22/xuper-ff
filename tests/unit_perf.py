@@ -13,8 +13,8 @@ import tempfile
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "src"
 CINEMA_SMALI = ROOT / "ui" / "com" / "xupertv" / "plus" / "tv" / "Cinema.smali"
-FASTTV_SMALI = ROOT / "player" / "com" / "xupertv" / "plus" / "tv" / "FastTV.smali"
-DATA_SMALI = ROOT / "channels" / "rd" / "Data.smali"
+CHANNELS_JSON = ROOT / "channels" / "rd" / "channels.json"
+GEN_RD_DATA = ROOT / "scripts" / "gen_rd_data.py"
 
 STUBS = {
     "android/app/AlertDialog.java": """
@@ -77,13 +77,71 @@ public class EditText extends TextView {
     "android/app/Activity.java": """
 package android.app;
 import android.content.Context;
-public class Activity extends Context {}
+public class Activity extends Context {
+    public boolean isFinishing() { return false; }
+    public boolean isDestroyed() { return false; }
+}
 """,
     "android/app/Dialog.java": """
 package android.app;
 import android.content.Context;
+import android.view.KeyEvent;
+import android.view.View;
+import android.view.Window;
 public class Dialog {
+    private boolean showing;
+    private final Window win = new Window();
     public Dialog(Context c) {}
+    public Dialog(Context c, int theme) {}
+    public Window getWindow() { return win; }
+    public void setCanceledOnTouchOutside(boolean b) {}
+    public void setContentView(View v) {}
+    public void show() { showing = true; }
+    public void dismiss() { showing = false; }
+    public boolean isShowing() { return showing; }
+    public void onBackPressed() {}
+    public boolean dispatchKeyEvent(KeyEvent e) { return false; }
+}
+""",
+    "android/view/Window.java": """
+package android.view;
+import android.graphics.drawable.Drawable;
+public class Window {
+    private final View decor = new View(null);
+    public void setBackgroundDrawable(Drawable d) {}
+    public void clearFlags(int f) {}
+    public void addFlags(int f) {}
+    public View getDecorView() { return decor; }
+    public void setLayout(int w, int h) {}
+}
+""",
+    "android/graphics/drawable/Drawable.java": """
+package android.graphics.drawable;
+public class Drawable {}
+""",
+    "android/graphics/drawable/ColorDrawable.java": """
+package android.graphics.drawable;
+public class ColorDrawable extends Drawable {
+    public ColorDrawable(int c) {}
+}
+""",
+    "android/graphics/Shader.java": """
+package android.graphics;
+public class Shader {
+    public enum TileMode { CLAMP }
+}
+""",
+    "android/graphics/LinearGradient.java": """
+package android.graphics;
+public class LinearGradient extends Shader {
+    public LinearGradient(float x0, float y0, float x1, float y1, int c0, int c1, TileMode t) {}
+}
+""",
+    "android/graphics/Typeface.java": """
+package android.graphics;
+public class Typeface {
+    public static final Typeface DEFAULT = new Typeface();
+    public static final Typeface DEFAULT_BOLD = new Typeface();
 }
 """,
     "android/graphics/Bitmap.java": """
@@ -114,13 +172,15 @@ package android.graphics;
 public class Paint {
     public static final int ANTI_ALIAS_FLAG = 1, FILTER_BITMAP_FLAG = 2;
     public enum Style { FILL, STROKE }
-    public enum Align { CENTER }
+    public enum Align { LEFT, CENTER, RIGHT }
     public Paint(int f) {}
     public void setColor(int c) {}
     public void setStrokeWidth(float w) {}
     public void setStyle(Style s) {}
     public void setTextSize(float s) {}
     public void setTextAlign(Align a) {}
+    public void setTypeface(Typeface t) {}
+    public Shader setShader(Shader s) { return s; }
 }
 """,
     "android/graphics/Canvas.java": """
@@ -128,9 +188,13 @@ package android.graphics;
 public class Canvas {
     public int save() { return 1; }
     public void scale(float sx, float sy) {}
+    public void translate(float dx, float dy) {}
     public void drawColor(int c) {}
     public void restoreToCount(int n) {}
+    public void drawRect(float l, float t, float r, float b, Paint p) {}
     public void drawRoundRect(RectF r, float rx, float ry, Paint p) {}
+    public void drawRoundRect(float l, float t, float r, float b, float rx, float ry, Paint p) {}
+    public void drawCircle(float cx, float cy, float r, Paint p) {}
     public void drawBitmap(Bitmap b, Rect src, RectF dst, Paint p) {}
     public void drawText(String t, float x, float y, Paint p) {}
 }
@@ -147,14 +211,16 @@ public class Environment {
     "android/os/Looper.java": """
 package android.os;
 public class Looper {
-    public static Looper getMainLooper() { return new Looper(); }
+    private static final Looper MAIN = new Looper();
+    public static Looper getMainLooper() { return MAIN; }
+    public static Looper myLooper() { return null; }
 }
 """,
     "android/os/Handler.java": """
 package android.os;
 public class Handler {
     public Handler(Looper l) {}
-    public boolean post(Runnable r) { return true; }
+    public boolean post(Runnable r) { if (r != null) r.run(); return true; }
     public boolean postDelayed(Runnable r, long ms) { return true; }
     public void removeCallbacks(Runnable r) {}
 }
@@ -226,8 +292,12 @@ public class Context {
 package android.view;
 public class KeyEvent {
     public static final int ACTION_DOWN = 0;
+    public static final int KEYCODE_HOME = 3;
     public static final int KEYCODE_MENU = 82;
     public static final int KEYCODE_DPAD_CENTER = 23;
+    public static final int KEYCODE_VOLUME_UP = 24;
+    public static final int KEYCODE_VOLUME_DOWN = 25;
+    public static final int KEYCODE_VOLUME_MUTE = 164;
     public static final int KEYCODE_ENTER = 66;
     public static final int KEYCODE_NUMPAD_ENTER = 160;
     public static final int KEYCODE_BACK = 4;
@@ -249,13 +319,22 @@ public class KeyEvent {
     public int getKeyCode() { return code; }
     public int getAction() { return action; }
     public int getRepeatCount() { return repeat; }
+    public long getEventTime() { return 1000L; }
+    public long getDownTime() { return 1000L; }
 }
+""",
+    "android/view/ViewParent.java": """
+package android.view;
+public interface ViewParent {}
 """,
     "android/view/View.java": """
 package android.view;
 import android.content.Context;
 public class View {
     public int invalidations = 0;
+    public float tx = 0f;
+    public float alpha = 1f;
+    public ViewParent parent;
     private final Context ctx = new Context();
     public View(Context c) {}
     public Context getContext() { return ctx; }
@@ -265,7 +344,28 @@ public class View {
     public int getHeight() { return 720; }
     public void setScaleX(float v) {}
     public void setScaleY(float v) {}
+    public void setTranslationX(float v) { tx = v; }
     public void setTranslationY(float v) {}
+    public void setAlpha(float v) { alpha = v; }
+    public ViewParent getParent() { return parent; }
+    public void setSystemUiVisibility(int v) {}
+    protected void onDraw(android.graphics.Canvas c) {}
+}
+""",
+    "android/view/ViewGroup.java": """
+package android.view;
+import android.content.Context;
+public class ViewGroup extends View implements ViewParent {
+    public ViewGroup(Context c) { super(c); }
+    public void removeView(View v) { if (v != null && v.parent == this) v.parent = null; }
+}
+""",
+    "android/widget/FrameLayout.java": """
+package android.widget;
+import android.content.Context;
+import android.view.ViewGroup;
+public class FrameLayout extends ViewGroup {
+    public FrameLayout(Context c) { super(c); }
 }
 """,
     "org/json/JSONArray.java": """
@@ -404,6 +504,10 @@ public class JSONObject {
     public long optLong(String k) {
         Object o = map.get(k);
         return o instanceof Number ? ((Number) o).longValue() : 0L;
+    }
+    public double optDouble(String k, double def) {
+        Object o = map.get(k);
+        return o instanceof Number ? ((Number) o).doubleValue() : def;
     }
     public JSONArray optJSONArray(String k) {
         Object o = map.get(k);
@@ -1108,12 +1212,216 @@ public class SuiteTv {
         FilmStrip.cancel.shutdownNow();
     }
 
+    static void testTimeline() {
+        assert Timeline.step(0L) == 10 && Timeline.step(999L) == 10;
+        assert Timeline.step(1000L) == 30 && Timeline.step(1999L) == 30;
+        assert Timeline.step(2000L) == 60 && Timeline.step(3999L) == 60;
+        assert Timeline.step(4000L) == 300 && Timeline.step(5999L) == 300;
+        assert Timeline.step(6000L) == 600 && Timeline.step(15000L) == 600;
+        assert Timeline.move(5, -1, 0L, 100) == 0;
+        assert Timeline.move(95, 1, 0L, 100) == 99;
+        assert Timeline.move(100, 1, 2000L, 7200) == 160;
+        assert Timeline.move(700, -1, 6000L, 7200) == 100;
+        assert "00:00:00".equals(Timeline.time(-5));
+        assert "00:00:00".equals(Timeline.time(0));
+        assert "01:55:00".equals(Timeline.time(6900));
+        assert "02:05:09".equals(Timeline.time(7509));
+        assert Timeline.adjust(6900, 0, 1, 7200) == 3300; // wrap hours (0..1)
+        assert Timeline.adjust(3300, 0, -1, 7200) == 6900; // wrap hours backward
+        assert Timeline.adjust(6900, 1, 1, 7200) == 6960; // +1 min
+        assert Timeline.adjust(0, 1, -1, 7200) == 3540;   // wrap minutes 0 -> 59
+        assert Timeline.adjust(0, 2, -1, 7200) == 59;     // wrap seconds 0 -> 59
+        assert Timeline.adjust(59, 2, 1, 7200) == 0;      // wrap seconds 59 -> 0
+    }
+
+    static void testFastTV() {
+        final double[] sought = { -1.0 };
+        final Boolean[] pausedArg = { null };
+        MockCtrl ctrl = new MockCtrl();
+        ctrl.pos = 120.0;
+        ctrl.dur = 7200.0;
+
+        MainActivity host = new MainActivity();
+        host.television = true;
+        host.nativeTv = ctrl;
+        host.ui = new android.os.Handler(android.os.Looper.getMainLooper());
+        MainActivity.NativeSlot slot = new MainActivity.NativeSlot() {
+            String url() { return ""; }
+            public double duration() { return 7200.0; }
+            public double position() { return 120.0; }
+            public void queueSeek(double d) { sought[0] = d; }
+            public void pause(boolean p) { pausedArg[0] = p; pausedWanted = p; }
+        };
+        slot.input = new JSONObject().put("position", 300.0);
+        host.single = slot;
+        ctrl.host = host;
+
+        // 1. Acciones no-seek o canales live no abren FastTV
+        assert !FastTV.control(ctrl, "pause", Boolean.TRUE);
+        slot.live = true;
+        assert !FastTV.control(ctrl, "seek", 130.0);
+        slot.live = false;
+
+        // 2. control("seek", ...) abre FastTV en modo timeline, pausa y avanza +10s
+        assert FastTV.control(ctrl, "seek", 130.0);
+        assert Boolean.TRUE.equals(pausedArg[0]);
+
+        // Segundo seek en el mismo slot mueve target +10s adicionales (120 -> 130 -> 140)
+        assert FastTV.control(ctrl, "seek", 150.0);
+
+        // Obtener diálogo activo mediante closing y probar flujo completo con teclas
+        // Primero abrimos con starting() (modo reanudación) en un nuevo slot con saved > 5
+        FastTV.closing(slot);
+        MainActivity.NativeSlot resumeSlot = new MainActivity.NativeSlot() {
+            String url() { return ""; }
+            public double duration() { return 7200.0; }
+            public double position() { return 300.0; }
+            public void queueSeek(double d) { sought[0] = d; }
+            public void pause(boolean p) { pausedArg[0] = p; pausedWanted = p; }
+        };
+        resumeSlot.input = new JSONObject().put("position", 300.0);
+        host.single = resumeSlot;
+        pausedArg[0] = null;
+        sought[0] = -1.0;
+        FastTV.starting(host, resumeSlot);
+        assert Boolean.TRUE.equals(pausedArg[0]); // pausado mientras se muestra el diálogo de reanudación
+        // Segundo starting sobre el mismo slot se ignora (WeakHashMap seen)
+        FastTV.closing(resumeSlot);
+        pausedArg[0] = null;
+        FastTV.starting(host, resumeSlot);
+        assert pausedArg[0] == null;
+
+        // Probar dispatchKeyEvent + Panel.onDraw en timeline, Ir al minuto y teclas multimedia
+        host.single = slot;
+        sought[0] = -1.0;
+        pausedArg[0] = null;
+        Canvas canvas = new Canvas();
+        assert FastTV.control(ctrl, "seek", 130.0);
+        FastTV dlg = FastTV.current;
+        assert dlg != null && dlg.target == 130;
+        dlg.panel.onDraw(canvas);
+        // Volumen pasa sin interceptarse
+        assert !dlg.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_VOLUME_UP));
+        // FF avanza +10s (130 -> 140), RW retrocede -10s (140 -> 130), FF avanza de nuevo (-> 140)
+        assert dlg.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD));
+        assert dlg.target == 140;
+        assert dlg.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_REWIND));
+        assert dlg.target == 130;
+        assert dlg.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD));
+        assert dlg.target == 140;
+        // Arriba entra a "Ir al minuto", ajusta +1 min, dibuja y MEDIA_PAUSE sale sin aplicar edición
+        assert dlg.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_UP));
+        assert dlg.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_UP));
+        dlg.panel.onDraw(canvas);
+        assert dlg.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PAUSE));
+        assert FastTV.current == dlg && dlg.target == 140;
+        // Play/Pause confirma el seek en target=140 y reanuda reproducción
+        assert dlg.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE));
+        assert FastTV.current == null && sought[0] == 140.0 && Boolean.FALSE.equals(pausedArg[0]);
+
+        // Verificar que saved <= 5 no dispara diálogo de reanudación
+        MainActivity.NativeSlot shortSlot = new MainActivity.NativeSlot() {
+            String url() { return ""; }
+            public double duration() { return 7200.0; }
+            public double position() { return 3.0; }
+            public void queueSeek(double d) { sought[0] = d; }
+            public void pause(boolean p) { pausedArg[0] = p; pausedWanted = p; }
+        };
+        shortSlot.input = new JSONObject().put("position", 3.0);
+        host.single = shortSlot;
+        pausedArg[0] = null;
+        FastTV.starting(host, shortSlot);
+        assert pausedArg[0] == null;
+    }
+
+    static void testPlayerFix() throws Exception {
+        final java.util.List<String> log = java.util.Collections.synchronizedList(new java.util.ArrayList<String>());
+        org.videolan.libvlc.MediaPlayer mp = new org.videolan.libvlc.MediaPlayer() {
+            public void setEventListener(EventListener l) { log.add("listener:" + l); }
+            public int setVolume(int v) { log.add("vol:" + v); return 0; }
+            public void pause() { log.add("pause"); }
+            public void stop() { log.add("stop"); }
+            public void detachViews() { log.add("detach"); }
+            public void release() { log.add("mp.release"); }
+            public boolean isSeekable() { return true; }
+            public long setTime(long t) { log.add("seek:" + t); return t; }
+        };
+        org.videolan.libvlc.Media media = new org.videolan.libvlc.Media() {
+            public void release() { log.add("media.release"); }
+        };
+        org.videolan.libvlc.LibVLC engine = new org.videolan.libvlc.LibVLC() {
+            public void release() { log.add("vlc.release"); }
+        };
+        final android.widget.FrameLayout root = new android.widget.FrameLayout(null) {
+            public void removeView(android.view.View v) {
+                log.add("removeView");
+                super.removeView(v);
+            }
+        };
+        android.widget.FrameLayout viewport = new android.widget.FrameLayout(null);
+        viewport.parent = root;
+
+        MainActivity host = new MainActivity();
+        host.ui = new android.os.Handler(android.os.Looper.getMainLooper());
+        host.decoderCleanup = java.util.concurrent.Executors.newSingleThreadExecutor();
+        try {
+            PlayerFix.releaseVlc(host, mp, media, engine, viewport);
+            host.decoderCleanup.shutdown();
+            assert host.decoderCleanup.awaitTermination(3, java.util.concurrent.TimeUnit.SECONDS);
+        } finally {
+            host.decoderCleanup.shutdownNow();
+        }
+        assert viewport.tx == -10000f && viewport.alpha == 0f;
+        assert viewport.parent == null;
+        int iPause = log.indexOf("pause");
+        int iStop = log.indexOf("stop");
+        int iDetach = log.indexOf("detach");
+        int iRemove = log.indexOf("removeView");
+        int iRel = log.indexOf("mp.release");
+        int iMed = log.indexOf("media.release");
+        int iVlc = log.indexOf("vlc.release");
+        assert iPause >= 0 && iStop > iPause && iDetach > iStop && iRemove > iDetach
+            && iRel > iRemove && iMed > iRel && iVlc > iMed : "Orden incorrecto: " + log;
+
+        // fallbackPosition preserva seekTarget pendiente
+        MainActivity.NativeSlot slot = new MainActivity.NativeSlot() {
+            public double position() { return 46.0; }
+        };
+        slot.seekTarget = 178.0;
+        assert PlayerFix.fallbackPosition(slot) == 178.0;
+        slot.seekTarget = 0.0;
+        assert PlayerFix.fallbackPosition(slot) == 46.0;
+
+        // seekVlc ejecuta setTime inmediato cuando es seekable y marca seekFrames >= 0
+        slot.player = mp;
+        slot.lastFrames = 42;
+        slot.seekFrames = -1;
+        log.clear();
+        PlayerFix.seekVlc(slot, 125.0);
+        assert slot.seekFrames == 42 && log.contains("seek:125000");
+
+        // seekVlc deja seekFrames = -1 cuando todavía no es seekable
+        slot.player = new org.videolan.libvlc.MediaPlayer() {
+            public boolean isSeekable() { return false; }
+        };
+        slot.seekFrames = -1;
+        PlayerFix.seekVlc(slot, 125.0);
+        assert slot.seekFrames == -1;
+
+        // isStallExpired evalúa correctamente el umbral sobre lastAt
+        assert !PlayerFix.isStallExpired(50000L, 48000L, 45000L);
+        assert PlayerFix.isStallExpired(100000L, 50000L, 45000L);
+    }
+
     public static void main(String[] args) throws Exception {
         rd.SuiteFeeds.run();
+        testTimeline();
+        testFastTV();
+        testPlayerFix();
         testPanels();
         testGuide();
         testFilmStrip();
-        System.out.println("Pruebas de rendimiento (Panels, Feeds, Guide, FilmStrip): OK");
+        System.out.println("Pruebas de rendimiento (Panels, Feeds, Guide, FilmStrip, Timeline, FastTV, PlayerFix): OK");
     }
 }
 """
@@ -1144,24 +1452,34 @@ def verify_bytecode(out_dir: Path) -> None:
     javap_fs = subprocess.check_output(
         ["javap", "-s", "-c", "-p", str(out_dir / "com/xupertv/plus/tv/FilmStrip.class")]
     ).decode("latin-1")
-    fasttv_code = FASTTV_SMALI.read_text(encoding="utf-8")
-    for kc in ("0x55", "0x59", "0x5a", "0x7e", "0x7f"):
-        assert kc in fasttv_code, f"Falta keycode multimedia {kc} en FastTV.smali"
-    for name, desc in set(re.findall(r"com/xupertv/plus/tv/FastTV\.([\w$]+):([^\s]+)", javap_fs)):
-        target = f"{name}:{desc}"
-        assert any(
-            line.startswith(".field ") and line.endswith(" " + target) and " private " not in line
-            for line in fasttv_code.splitlines()
-        ), f"Referencia FastTV inválida: {target}"
 
     show_body = javap_fs[javap_fs.index("void show(android.graphics.Canvas, int);"):javap_fs.index("void load(int, int);")]
     for line in show_body.splitlines():
         if " new " in line:
             assert "RectF" not in line, line
 
-    data_code = DATA_SMALI.read_text(encoding="utf-8")
-    assert ".class public Lrd/Data;" in data_code
-    assert ".method public static list()[[Ljava/lang/String;" in data_code
+    javap_fast = subprocess.check_output(
+        ["javap", "-s", "-p", str(out_dir / "com/xupertv/plus/tv/FastTV.class")]
+    ).decode("latin-1")
+    for sig in (
+        "public static void starting(com.xupertv.plus.tv.MainActivity, com.xupertv.plus.tv.MainActivity$NativeSlot);",
+        "public static void closing(com.xupertv.plus.tv.MainActivity$NativeSlot);",
+        "public static boolean control(com.xupertv.plus.tv.NativeTvController, java.lang.String, java.lang.Object);",
+    ):
+        assert sig in javap_fast, f"Falta firma pública en FastTV: {sig}"
+
+    javap_panel = subprocess.check_output(
+        ["javap", "-c", "-p", str(out_dir / "com/xupertv/plus/tv/FastTV$Panel.class")]
+    ).decode("latin-1")
+    ondraw = javap_panel[javap_panel.index("protected void onDraw(android.graphics.Canvas);"):]
+    for line in ondraw.splitlines():
+        if " new " in line:
+            assert "LinearGradient" not in line, f"LinearGradient asignado en FastTV$Panel.onDraw: {line}"
+
+    javap_data = subprocess.check_output(
+        ["javap", "-s", "-p", str(out_dir / "rd/Data.class")]
+    ).decode("latin-1")
+    assert "public static java.lang.String[][] list();" in javap_data
 
 
 def verify_packaging() -> None:
@@ -1208,10 +1526,46 @@ def verify_packaging() -> None:
     assert failed_flavor
 
 
+def verify_rd_generator(tmp_path: Path) -> None:
+    """Valida reglas estrictas de scripts/gen_rd_data.py y el catálogo real."""
+    spec_gen = importlib.util.spec_from_file_location("gen_rd_data", GEN_RD_DATA)
+    gen_mod = importlib.util.module_from_spec(spec_gen)
+    spec_gen.loader.exec_module(gen_mod)
+
+    valid_rows = gen_mod.load_and_validate(CHANNELS_JSON)
+    assert len(valid_rows) == 169, f"Esperados 169 canales RD, encontrados {len(valid_rows)}"
+
+    bad_cases = [
+        [],
+        [{"id": "12345", "name": "BadPrefix", "url": "https://a.com/x.m3u8", "tvg_id": "A.do", "logo": ""}],
+        [{"id": "87871001", "name": "HttpUrl", "url": "http://a.com/x.m3u8", "tvg_id": "A.do", "logo": ""}],
+        [{"id": "87871001", "name": "NotM3u8", "url": "https://a.com/x.mp4", "tvg_id": "A.do", "logo": ""}],
+        [
+            {"id": "87871001", "name": "Dup1", "url": "https://a.com/1.m3u8", "tvg_id": "A.do", "logo": ""},
+            {"id": "87871001", "name": "Dup2", "url": "https://a.com/2.m3u8", "tvg_id": "B.do", "logo": ""},
+        ],
+        [
+            {"id": "87871001", "name": "DupTvg1", "url": "https://a.com/1.m3u8", "tvg_id": "A.do", "logo": ""},
+            {"id": "87871002", "name": "DupTvg2", "url": "https://a.com/2.m3u8", "tvg_id": "A.do", "logo": ""},
+        ],
+    ]
+    for i, bad in enumerate(bad_cases):
+        bad_file = tmp_path / f"bad_{i}.json"
+        import json
+        bad_file.write_text(json.dumps(bad), encoding="utf-8")
+        rejected = False
+        try:
+            gen_mod.load_and_validate(bad_file)
+        except ValueError:
+            rejected = True
+        assert rejected, f"gen_rd_data debió rechazar caso inválido #{i}"
+
+
 def main() -> None:
     verify_packaging()
     with tempfile.TemporaryDirectory() as tmp:
         tmp_path = Path(tmp)
+        verify_rd_generator(tmp_path)
         stub_dir = tmp_path / "stubs"
         out_real = tmp_path / "out_real"
         out_test = tmp_path / "out_test"
@@ -1224,10 +1578,17 @@ def main() -> None:
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(content, encoding="utf-8")
 
-        stub_files = [str(p) for p in stub_dir.rglob("*.java")]
-        real_files = [str(p) for p in sorted(SRC.glob("*.java"))]
+        gen_data = tmp_path / "gen" / "rd" / "Data.java"
+        spec_gen = importlib.util.spec_from_file_location("gen_rd_data", GEN_RD_DATA)
+        gen_mod = importlib.util.module_from_spec(spec_gen)
+        spec_gen.loader.exec_module(gen_mod)
+        rd_count = gen_mod.generate(CHANNELS_JSON, gen_data)
+        assert rd_count >= 160, f"Cantidad inesperada de canales RD: {rd_count}"
 
-        # 1. Compilar todos los fuentes reales sin modificar contra Api/RdApi/FFmpeg*
+        stub_files = [str(p) for p in stub_dir.rglob("*.java")]
+        real_files = [str(p) for p in sorted(SRC.glob("*.java"))] + [str(gen_data)]
+
+        # 1. Compilar todos los fuentes reales sin modificar contra Api/FFmpeg* y Data.java generado
         subprocess.run(
             ["javac", "--release", "8", "-encoding", "UTF-8", "-d", str(out_real)] + stub_files + real_files,
             check=True,
@@ -1235,7 +1596,7 @@ def main() -> None:
         verify_bytecode(out_real)
 
         # 2. Compilar y ejecutar la suite de comportamiento con stubs no nativos
-        for name in ("Panels.java", "SearchHistory.java", "Backup.java", "Guide.java", "FilmStrip.java", "FFmpegSession.java", "FFmpegKitConfig.java", "FFmpegKit.java"):
+        for name in ("Panels.java", "SearchHistory.java", "Backup.java", "Timeline.java", "FastTV.java", "PlayerFix.java", "Guide.java", "FilmStrip.java", "FFmpegSession.java", "FFmpegKitConfig.java", "FFmpegKit.java", "MediaPlayer.java", "Media.java", "LibVLC.java"):
             shutil.copy(SRC / name, test_src / name)
         shutil.copy(SRC / "Feeds.java", test_src / "Feeds.java")
 
@@ -1245,16 +1606,18 @@ def main() -> None:
                 return f"{ret} {sig} {{}}"
             if ret == "boolean":
                 return f"{ret} {sig} {{ return false; }}"
-            if ret in ("int", "double"):
+            if ret in ("int", "double", "long"):
                 return f"{ret} {sig} {{ return 0; }}"
             return f"{ret} {sig} {{ return null; }}"
 
-        api_non_native = re.sub(
-            r"\bnative\s+([\w<>\[\]]+)\s+([\w$]+\([^)]*\))\s*;",
-            unnative,
-            (SRC / "Api.java").read_text(encoding="utf-8"),
-        )
-        (test_src / "Api.java").write_text(api_non_native, encoding="utf-8")
+        for stub_name in ("Api.java", "MediaPlayer.java", "Media.java", "LibVLC.java"):
+            src_text = (SRC / stub_name).read_text(encoding="utf-8")
+            non_native = re.sub(
+                r"\bnative\s+([\w<>\[\]]+)\s+([\w$]+\([^)]*\))\s*;",
+                unnative,
+                src_text,
+            )
+            (test_src / stub_name).write_text(non_native, encoding="utf-8")
         (test_src / "Data.java").write_text(MOCK_DATA, encoding="utf-8")
         (test_src / "SuiteFeeds.java").write_text(SUITE_FEEDS, encoding="utf-8")
         (test_src / "SuiteTv.java").write_text(SUITE_TV, encoding="utf-8")

@@ -26,16 +26,19 @@ if [[ ! -f build/base.apk ]]; then
 fi
 echo "6a1a717bbcfdba79dbd1b20021c2ccf2171d18760bdd639729bc9b5cd6810795  build/base.apk" | sha256sum -c -
 java -jar "$APKTOOL" d -r -f build/base.apk -o build/base
-rm -rf build/base/smali_classes4 build/out build/dex
-cp -R player/. build/base/smali_classes2/
-cp -R channels/. build/base/smali_classes3/
-rm -f build/base/smali_classes3/rd/Feeds.smali build/base/smali_classes3/rd/Feeds\$*.smali
+rm -rf build/base/smali_classes4 build/out build/dex build/gen
+if [[ -d player ]]; then cp -R player/. build/base/smali_classes2/; fi
+rm -f build/base/smali_classes2/com/xupertv/plus/tv/Timeline.smali build/base/smali_classes2/com/xupertv/plus/tv/FastTV.smali build/base/smali_classes2/com/xupertv/plus/tv/FastTV\$*.smali
+rm -f build/base/smali_classes3/rd/Data.smali build/base/smali_classes3/rd/Feeds.smali build/base/smali_classes3/rd/Feeds\$*.smali
 cp -R ui build/base/smali_classes4
 cat src/ffTitles.smali >>build/base/smali/com/xupertv/plus/tv/NativeTvController.smali
+python3 scripts/patch_native_slot.py
 java -jar "$APKTOOL" b build/base -o build/assembled.apk
-mkdir -p build/out build/dex
-java -jar "$ECJ" -8 -warn:none -encoding UTF-8 -bootclasspath "$ANDROID_JAR" -d build/out src/*.java
-d8 --min-api 26 --lib "$ANDROID_JAR" --classpath build/out --output build/dex build/out/com/xupertv/plus/tv/Panels*.class build/out/com/xupertv/plus/tv/SearchHistory*.class build/out/com/xupertv/plus/tv/Backup*.class build/out/com/xupertv/plus/tv/Guide*.class build/out/com/xupertv/plus/tv/FilmStrip*.class build/out/rd/Feeds*.class
+mkdir -p build/out build/dex build/gen
+python3 scripts/check_rd_streams.py
+python3 scripts/gen_rd_data.py build/gen/rd/Data.java
+java -jar "$ECJ" -8 -warn:none -encoding UTF-8 -bootclasspath "$ANDROID_JAR" -d build/out src/*.java build/gen/rd/Data.java
+d8 --min-api 26 --lib "$ANDROID_JAR" --classpath build/out --output build/dex build/out/com/xupertv/plus/tv/Panels*.class build/out/com/xupertv/plus/tv/SearchHistory*.class build/out/com/xupertv/plus/tv/Backup*.class build/out/com/xupertv/plus/tv/Timeline*.class build/out/com/xupertv/plus/tv/FastTV*.class build/out/com/xupertv/plus/tv/PlayerFix*.class build/out/com/xupertv/plus/tv/Guide*.class build/out/com/xupertv/plus/tv/FilmStrip*.class build/out/rd/Data.class build/out/rd/Feeds*.class
 python3 tests/check.py
 python3 tests/navigation.py
 python3 tests/unit_perf.py
