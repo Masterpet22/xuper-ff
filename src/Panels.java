@@ -32,6 +32,7 @@ public final class Panels {
                 final java.io.File filesDir=ctx.getFilesDir();
                 rd.Feeds.init(cacheDir);
                 Guide.init(cacheDir);
+                MemoryGuard.attach(v);
                 if(filesDir!=null&&v.c!=null){
                     final Cinema host=v;
                     final NativeTvController ctrl=v.c;
@@ -405,6 +406,7 @@ public final class Panels {
         if(!playing.equals(id)){
             playing=id;hud=false;multiPicker=false;nextPrompt=false;hudSig=0;
             nextEpisodeItem=null;nextEpisodeLabel="";
+            MemoryGuard.onPlaybackKeyTransition(v,id);
             if(id.isEmpty()){
                 until=0;zapBanner=false;zapChannels=Collections.emptyList();dismissedNextKey="";
             }else if(!c.getMultiActive()&&PlayerControls.isLiveItem(t)){

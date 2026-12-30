@@ -97,11 +97,30 @@ public final class FilmStrip {
     }
 
     static void trimCacheLocked(int limit) {
-        while (sharedCache.size() > limit) {
+        int cap = Math.max(0, limit);
+        while (sharedCache.size() > cap) {
             Iterator<Integer> it = sharedCache.keySet().iterator();
             if (!it.hasNext()) break;
             it.next();
             it.remove();
+        }
+    }
+
+    static void clearCache() {
+        synchronized (sharedCache) {
+            sharedCache.clear();
+        }
+    }
+
+    static void trimCache(int maxEntries) {
+        synchronized (sharedCache) {
+            trimCacheLocked(maxEntries);
+        }
+    }
+
+    static int cacheSize() {
+        synchronized (sharedCache) {
+            return sharedCache.size();
         }
     }
 

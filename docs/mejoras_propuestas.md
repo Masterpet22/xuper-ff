@@ -35,11 +35,13 @@ Este documento reúne la nueva lista priorizada de recomendaciones técnicas y d
 
 ---
 
-## 3. Gestión inteligente de memoria en Fire TV (`AFTSSS`) (prioridad media)
+## 3. Gestión inteligente de memoria en Fire TV (`AFTSSS`) (prioridad media) ✅ Completado
 
-- [ ] **1. Liberación automática de cachés al reproducir o bajo presión de RAM**
-  - Vaciar automáticamente la caché de portadas (`Cinema.cache`) y la caché de miniaturas (`FilmStrip.sharedCache`) al iniciar reproducción a pantalla completa y al recibir avisos de memoria del sistema (`onTrimMemory`).
-  - Reducir pausas de recolección de basura (GC) y presión de memoria en dispositivos Fire TV con RAM ajustada durante sesiones prolongadas de video HD/HEVC.
+*Implementado y verificado en la rama `memoria_inteligente` (APK de pruebas `com.xupertv.ffpr.tv` v`2.2p7`, `versionCode 26`, validado en Fire TV `AFTSSS`).*
+
+- [x] **1. Liberación automática de cachés al reproducir o bajo presión de RAM**
+  - Añadidos controles seguros de recorte/limpieza en [FilmStrip.java](../src/FilmStrip.java) y creado [MemoryGuard.java](../src/MemoryGuard.java) integrado en [Panels.java](../src/Panels.java) y [build.sh](../build.sh): evacúa `Cinema.cache` al entrar o cambiar de reproducción (individual y Multivista), limpia `FilmStrip.sharedCache` al salir y responde a `onTrimMemory` / `onLowMemory` mediante un único `ComponentCallbacks2` con `WeakReference` y limpieza asíncrona de `frame-*.jpg` huérfanos.
+  - Verificado con `testMemoryGuard()` en [unit_perf.py](../tests/unit_perf.py) y mediciones reales `dumpsys meminfo` + `am send-trim-memory RUNNING_CRITICAL` en Fire TV (`-8.0 MB` Dalvik Heap, `-13.4 MB` TOTAL PSS, `-18.8 MB` Native Heap Alloc al salir del reproductor, `0` errores fatales/Canvas/OOM).
 
 ---
 

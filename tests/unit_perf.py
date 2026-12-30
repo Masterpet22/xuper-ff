@@ -240,8 +240,58 @@ public class Log {
 """,
     "android/util/LruCache.java": """
 package android.util;
+import java.util.*;
 public class LruCache<K, V> {
-    public void evictAll() {}
+    private final int max;
+    private final LinkedHashMap<K, V> map = new LinkedHashMap<>(16, 0.75f, true);
+    public int evictCalls = 0;
+    public int trimCalls = 0;
+    public LruCache() { this(20); }
+    public LruCache(int maxSize) { this.max = Math.max(1, maxSize); }
+    public V put(K k, V v) {
+        V prev = map.put(k, v);
+        trimToSize(max);
+        return prev;
+    }
+    public V get(K k) { return map.get(k); }
+    public int size() { return map.size(); }
+    public int maxSize() { return max; }
+    public void trimToSize(int maxSize) {
+        trimCalls++;
+        int cap = Math.max(0, maxSize);
+        while (map.size() > cap) {
+            Iterator<K> it = map.keySet().iterator();
+            if (!it.hasNext()) break;
+            it.next();
+            it.remove();
+        }
+    }
+    public void evictAll() { evictCalls++; map.clear(); }
+}
+""",
+    "android/content/res/Configuration.java": """
+package android.content.res;
+public class Configuration {}
+""",
+    "android/content/ComponentCallbacks.java": """
+package android.content;
+import android.content.res.Configuration;
+public interface ComponentCallbacks {
+    void onConfigurationChanged(Configuration newConfig);
+    void onLowMemory();
+}
+""",
+    "android/content/ComponentCallbacks2.java": """
+package android.content;
+public interface ComponentCallbacks2 extends ComponentCallbacks {
+    int TRIM_MEMORY_RUNNING_MODERATE = 5;
+    int TRIM_MEMORY_RUNNING_LOW = 10;
+    int TRIM_MEMORY_RUNNING_CRITICAL = 15;
+    int TRIM_MEMORY_UI_HIDDEN = 20;
+    int TRIM_MEMORY_BACKGROUND = 40;
+    int TRIM_MEMORY_MODERATE = 60;
+    int TRIM_MEMORY_COMPLETE = 80;
+    void onTrimMemory(int level);
 }
 """,
     "android/content/SharedPreferences.java": """
@@ -263,7 +313,10 @@ import java.io.File;
 import java.util.*;
 public class Context {
     final Map<String, Object> spMap = new HashMap<>();
+    public final List<ComponentCallbacks> callbacks = new ArrayList<>();
     public String getPackageName() { return "com.xupertv.ffpr.tv"; }
+    public Context getApplicationContext() { return this; }
+    public void registerComponentCallbacks(ComponentCallbacks cb) { if (cb != null) callbacks.add(cb); }
     public File getCacheDir() { return null; }
     public File getFilesDir() { return null; }
     public File getExternalFilesDir(String type) { return null; }
@@ -1781,16 +1834,135 @@ public class SuiteTv {
         assert !PlayerControls.shouldShowNextPrompt(ep1, ep2, 180.0, 200.0, "playing", 0, false);
     }
 
+    @SuppressWarnings("unchecked")
+    static void testMemoryGuard() throws Exception {
+        MemoryGuard.resetForTests();
+
+        // 1. Clasificación determinística de niveles TRIM_MEMORY_*
+        assert MemoryGuard.classifyTrimLevel(0) == MemoryGuard.ACTION_NONE;
+        assert MemoryGuard.classifyTrimLevel(android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE) == MemoryGuard.ACTION_TRIM_HALF;
+        assert MemoryGuard.classifyTrimLevel(android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) == MemoryGuard.ACTION_EVICT_ALL;
+        assert MemoryGuard.classifyTrimLevel(android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) == MemoryGuard.ACTION_EVICT_ALL;
+        assert MemoryGuard.classifyTrimLevel(android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) == MemoryGuard.ACTION_EVICT_ALL;
+        assert MemoryGuard.classifyTrimLevel(android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) == MemoryGuard.ACTION_EVICT_ALL;
+        assert MemoryGuard.classifyTrimLevel(android.content.ComponentCallbacks2.TRIM_MEMORY_MODERATE) == MemoryGuard.ACTION_EVICT_ALL;
+        assert MemoryGuard.classifyTrimLevel(android.content.ComponentCallbacks2.TRIM_MEMORY_COMPLETE) == MemoryGuard.ACTION_EVICT_ALL;
+        assert !MemoryGuard.isCriticalLevel(android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE);
+        assert MemoryGuard.isCriticalLevel(android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL);
+        assert MemoryGuard.isCriticalLevel(android.content.ComponentCallbacks2.TRIM_MEMORY_COMPLETE);
+
+        // 2. Registro único de ComponentCallbacks2 en Application y despacho de trim/lowMemory
+        final File memCacheDir = Files.createTempDirectory("memguard_test").toFile();
+        try {
+            File orphan = new File(memCacheDir, "frame-old.jpg");
+            orphan.createNewFile();
+            orphan.setLastModified(System.currentTimeMillis() - 60_000L);
+
+            final android.content.Context appCtx = new android.content.Context() {
+                @Override public File getCacheDir() { return memCacheDir; }
+            };
+            MockCtrl ctrl = new MockCtrl();
+            MockCinema v = new MockCinema(ctrl) {
+                @Override public android.content.Context getContext() { return appCtx; }
+            };
+            android.util.LruCache<String, Object> lru = new android.util.LruCache<>(20);
+            v.cache = lru;
+
+            MemoryGuard.attach(v);
+            MemoryGuard.attach(v);
+            assert appCtx.callbacks.size() == 1;
+            android.content.ComponentCallbacks2 cb = (android.content.ComponentCallbacks2) appCtx.callbacks.get(0);
+
+            // Llenar Cinema.cache (16) y FilmStrip.sharedCache (8)
+            for (int i = 0; i < 16; i++) lru.put("p" + i, new Object());
+            FilmStrip.prepareCacheForUrl("https://cdn.example.com/mem.mp4", false);
+            for (int i = 0; i < 8; i++) FilmStrip.putCached("https://cdn.example.com/mem.mp4", i * 5, new Bitmap(), false);
+            assert lru.size() == 16 && FilmStrip.cacheSize() == 8;
+
+            // RUNNING_MODERATE -> recorta Cinema.cache a maxSize/2 (10) y FilmStrip a 4
+            cb.onTrimMemory(android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE);
+            assert lru.size() == 10 && FilmStrip.cacheSize() == 4;
+
+            // UI_HIDDEN -> evacúa ambos completamente
+            cb.onTrimMemory(android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN);
+            assert lru.size() == 0 && FilmStrip.cacheSize() == 0;
+
+            // RUNNING_CRITICAL / onLowMemory -> evacúa y limpia frame-*.jpg huérfano en background
+            for (int i = 0; i < 6; i++) lru.put("k" + i, new Object());
+            FilmStrip.putCached("https://cdn.example.com/mem.mp4", 10, new Bitmap(), false);
+            cb.onLowMemory();
+            assert lru.size() == 0 && FilmStrip.cacheSize() == 0;
+            long deadline = System.currentTimeMillis() + 3000L;
+            while (orphan.exists() && System.currentTimeMillis() < deadline) Thread.sleep(20L);
+            assert !orphan.exists();
+
+            // 3. Transiciones de reproducción (sin re-evacuar en frames repetidos)
+            for (int i = 0; i < 5; i++) lru.put("a" + i, new Object());
+            int beforeEvicts = lru.evictCalls;
+            MockItem m1 = new MockItem("movie", "Peli 1", "mov-1", false, 0, 0);
+            MockItem m2 = new MockItem("movie", "Peli 2", "mov-2", false, 0, 0);
+
+            assert MemoryGuard.onPlaybackTransition(v, m1);
+            assert lru.size() == 0 && lru.evictCalls == beforeEvicts + 1;
+
+            // Frames repetidos en m1: no debe evacuar de nuevo
+            lru.put("keep", new Object());
+            assert !MemoryGuard.onPlaybackTransition(v, m1);
+            assert lru.size() == 1 && lru.evictCalls == beforeEvicts + 1;
+
+            // Cambio m1 -> m2: vuelve a evacuar Cinema.cache
+            assert MemoryGuard.onPlaybackTransition(v, m2);
+            assert lru.size() == 0 && lru.evictCalls == beforeEvicts + 2;
+
+            // Transición a Multivista ("multi")
+            lru.put("multi-poster", new Object());
+            assert MemoryGuard.onPlaybackKeyTransition(v, "multi");
+            assert lru.size() == 0 && lru.evictCalls == beforeEvicts + 3;
+
+            // Salida de reproducción -> limpia FilmStrip.sharedCache
+            FilmStrip.putCached("https://cdn.example.com/mem.mp4", 25, new Bitmap(), false);
+            assert FilmStrip.cacheSize() == 1;
+            assert MemoryGuard.onPlaybackTransition(v, null);
+            assert FilmStrip.cacheSize() == 0;
+            assert !MemoryGuard.onPlaybackTransition(v, null);
+
+            // Integración end-to-end con Panels.update(v)
+            MockCtrl ctrl2 = new MockCtrl();
+            MockCinema v2 = new MockCinema(ctrl2);
+            android.util.LruCache<String, Object> lru2 = new android.util.LruCache<>(10);
+            v2.cache = lru2;
+            lru2.put("home-1", new Object());
+            ctrl2.player = m1;
+            Panels.update(v2);
+            assert lru2.size() == 0;
+            FilmStrip.putCached("https://cdn.example.com/mem.mp4", 30, new Bitmap(), false);
+            ctrl2.player = null;
+            Panels.update(v2);
+            assert FilmStrip.cacheSize() == 0;
+
+            // 4. Seguridad con null / cache == null
+            v2.cache = null;
+            MemoryGuard.handleTrimMemory(v2, null, android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL);
+            MemoryGuard.handleLowMemory(null, null);
+            assert !MemoryGuard.onPlaybackTransition(null, m1);
+        } finally {
+            for (File f : memCacheDir.listFiles()) f.delete();
+            memCacheDir.delete();
+            MemoryGuard.resetForTests();
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         rd.SuiteFeeds.run();
         testTimeline();
         testFastTV();
         testPlayerFix();
         testPlayerControls();
+        testMemoryGuard();
         testPanels();
         testGuide();
         testFilmStrip();
-        System.out.println("Pruebas de rendimiento (Panels, Feeds, Guide, FilmStrip, Timeline, FastTV, PlayerFix, PlayerControls): OK");
+        System.out.println("Pruebas de rendimiento (Panels, Feeds, Guide, FilmStrip, Timeline, FastTV, PlayerFix, PlayerControls, MemoryGuard): OK");
     }
 }
 """
@@ -1992,7 +2164,7 @@ def main() -> None:
         verify_bytecode(out_real)
 
         # 2. Compilar y ejecutar la suite de comportamiento con stubs no nativos
-        for name in ("Panels.java", "SearchHistory.java", "Backup.java", "Timeline.java", "FastTV.java", "PlayerFix.java", "PlayerControls.java", "Guide.java", "FilmStrip.java", "FFmpegSession.java", "FFmpegKitConfig.java", "FFmpegKit.java", "MediaPlayer.java", "Media.java", "LibVLC.java"):
+        for name in ("Panels.java", "SearchHistory.java", "Backup.java", "Timeline.java", "FastTV.java", "PlayerFix.java", "PlayerControls.java", "MemoryGuard.java", "Guide.java", "FilmStrip.java", "FFmpegSession.java", "FFmpegKitConfig.java", "FFmpegKit.java", "MediaPlayer.java", "Media.java", "LibVLC.java"):
             shutil.copy(SRC / name, test_src / name)
         shutil.copy(SRC / "Feeds.java", test_src / "Feeds.java")
 
