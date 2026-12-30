@@ -22,14 +22,16 @@ Este documento reúne la nueva lista priorizada de recomendaciones técnicas y d
 
 ---
 
-## 2. Auditoría de canales RD y mejora de la guía EPG (prioridad media-alta)
+## 2. Auditoría de canales RD y mejora de la guía EPG (prioridad media-alta) ✅ Completado
 
-- [ ] **1. Limpieza de streams caídos o lentos en `channels/rd/channels.json`**
-  - Ejecutar [check_rd_streams.py](../scripts/check_rd_streams.py) en modo `--online` sobre los 169 canales de [channels.json](../channels/rd/channels.json) para detectar enlaces muertos, redirecciones rotas o streams con latencia excesiva.
-  - Reemplazar URLs caídas con respaldos válidos o retirar canales inactivos para que la lista de TV dominicana sea más rápida y fiable.
+*Implementado y verificado en la rama `canales_EPG` (APK de pruebas `com.xupertv.ffpr.tv` v`2.2p6`, `versionCode 25`, validado en Fire TV `AFTSSS`).*
 
-- [ ] **2. Mejor emparejamiento de `tvg_id` con la guía EPG**
-  - Revisar los canales que hoy muestran *«Sin programación»* en el catálogo de TV en vivo y corregir o completar sus `tvg_id` frente a `epg_ripper_DO1.xml.gz` ([Guide.java](../src/Guide.java)).
+- [x] **1. Limpieza de streams caídos o lentos en `channels/rd/channels.json`**
+  - Ampliado [check_rd_streams.py](../scripts/check_rd_streams.py) con validación HLS real (`#EXTM3U`), medición de latencia, reintentos (`--retries`) y reporte `--json`, y creado [audit_rd_epg.py](../scripts/audit_rd_epg.py) para cruzar `channels.json`, `iptv-org` y `epg_ripper_DO1.xml.gz`.
+  - Retirados los 3 enlaces muertos confirmados (*Bani Vision*, *Naranja TV* y *TV Canal Sur*) e incorporados 3 canales nacionales dominicanos verificados con señal HLS rápida (`21–25 ms`) y EPG activa (**CDN HD**, **Color Vision** y **Telemicro HD**), regenerando tanto `rd/Data.java` como `assets/rd.json` ([gen_rd_data.py](../scripts/gen_rd_data.py), [build.sh](../build.sh), [package.py](../package.py)) y sincronizando el caché en disco tras actualizaciones en sitio ([Feeds.java](../src/Feeds.java), [Panels.java](../src/Panels.java)).
+
+- [x] **2. Mejor emparejamiento de `tvg_id` con la guía EPG**
+  - Verificados los `169` `tvg_id` contra `iptv-org/countries/do.m3u` (`0` desactualizados) y ampliada la normalización y tabla de alias (`Pattern` precompilados + `ALIASES` `O(1)`) en [Guide.java](../src/Guide.java) para los 12 canales dominicanos y 43 canales de cable de `epg_ripper_DO1.xml.gz` sin falsos positivos, duplicando la cobertura EPG local (**3 → 6 canales locales** / **2 → 5 canales EPG**), validado en la guía y mini-banner de zapping en Fire TV.
 
 ---
 
