@@ -27,6 +27,7 @@ class TvItem {
  public TvItem(String a,String b,String c,String d,String e,String f,String g,boolean h,int i,int j,double k,double l,long m,boolean n,int o,double p,String q,String r,String s,String t,String u,String v,String w,String x,String y,String z){}
  native String getKind();native String getName();native String getKey();native String getPoster();
  native String getId();native String getSeriesId();native boolean getEpisode();native int getSeason();native int getNumber();
+ native String getCategory();native String getQuality();native String getOriginalName();
 }
 class NativeTvController {
  native void back();
@@ -40,6 +41,10 @@ class NativeTvController {
  native List<TvItem> getEpisodes();native int getNextSeconds();native TvItem lastLiveChannel();native void play(TvItem t,boolean a,boolean b);native void setNotice(String s);
  native List<TvItem> history();native void hide(TvItem t);native void logout();native void record(int minutes);native boolean favorite(TvItem t);native void toggleFavorite(TvItem t);
  native JSONObject rect();native void setPlayer(TvItem t);native void setPlaybackPosition(double d);native void setPlaybackDuration(double d);native void setPlaybackState(String s);native void setChrome(boolean b);
+ native String getDiagnostics();native JSONObject getServer();native void testNetwork();native boolean getCatalogReady();native String getCatalogMessage();
+ native JSONObject getAccount();native void selectProfile(JSONObject profile,String pin);native void profileAction(String action,String id,String name,int avatar,String pin);
+ native void parentalEnabled(boolean enabled,String pin);native void pin(String mode,String id,String currentPin,String nextPin);native void parentalBlock(TvItem item,String category,String pin,String mode);native void unlock(String pin);
+ native Map getCategories();native Map getCatalogs();native JSONObject getPlayback();native List<TvItem> getSignals();native List<JSONObject> getSportsActiveStreams();native String getSportsActiveTitle();native void playSportsItem(TvItem item,boolean force);native JSONObject getModalData();
 }
 class MainActivity extends android.app.Activity {
  boolean television;

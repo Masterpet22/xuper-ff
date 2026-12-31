@@ -97,6 +97,7 @@ public final class Panels {
     final java.text.SimpleDateFormat epgClock=new java.text.SimpleDateFormat("HH:mm",Locale.US);
     final Date sportTime=new Date();
     final Date epgDate=new Date();
+    final Modals modals=new Modals();
     boolean searchEmpty(Cinema v){
         return page.equals("search")&&v.page.equals("search")&&(v.query==null||v.query.isEmpty());
     }
@@ -421,6 +422,7 @@ public final class Panels {
         String id=c.getMultiActive()?"multi":key==null?"":key;
         if(!playing.equals(id)){
             playing=id;hud=false;multiPicker=false;nextPrompt=false;hudSig=0;
+            if(modals.isPlayerModal())modals.closeSilent();
             nextEpisodeItem=null;nextEpisodeLabel="";
             MemoryGuard.onPlaybackKeyTransition(v,id);
             if(id.isEmpty()){
@@ -440,7 +442,7 @@ public final class Panels {
             v.invalidate();
         }
         if(until!=0&&now>=until){hud=false;multiPicker=false;zapBanner=false;hudSig=0;until=0;v.invalidate();}
-        if(!id.isEmpty()&&!c.getMultiActive()&&(hud||zapBanner||until>now))c.setChrome(false);
+        if(!id.isEmpty()&&!c.getMultiActive()&&(hud||zapBanner||until>now||modals.isOpen()))c.setChrome(false);
         if(!id.isEmpty()&&!c.getMultiActive()&&PlayerControls.isEpisodeItem(t)){
             if(nextEpisodeItem==null)currentNextEpisode(c);
             boolean dismissed=id.equals(dismissedNextKey);
@@ -457,17 +459,24 @@ public final class Panels {
             if(sig!=hudSig){hudSig=sig;v.invalidate();}
         }else hudSig=0;
         if(details&&c.getDetail()==null){details=false;index=0;v.invalidate();}
+        String rawModal=c.getTrailerId().isEmpty()?c.getModal():"";
+        if(!rawModal.isEmpty()&&Modals.handles(rawModal)){
+            c.setModal("");
+            if(!modals.isOpen()||!rawModal.equals(modals.active))modals.open(v,rawModal,appVersion);
+        }
+        modals.sync(v);
         String dialog=v.paused&&id.isEmpty()&&c.getTrailerId().isEmpty()?c.getModal():"";
         if(!dialog.equals(sheet)){
-            sheet=dialog;boolean active=!dialog.isEmpty();
+            sheet=dialog;
             if(v.base!=null){
-                v.base.setScaleX(active?.89f:1f);v.base.setScaleY(active?.89f:1f);
-                v.base.setTranslationY(active?v.getHeight()*.035f:0);
+                v.base.setScaleX(1f);v.base.setScaleY(1f);
+                v.base.setTranslationY(0);
             }
             v.invalidate();
         }
         if(v.paused)return;
         if(!page.equals(v.page)){
+            modals.closeSilent();
             if(page.equals("search")&&lastSearchQuery.length()>=2){
                 recentSearches=SearchHistory.add(v.getContext(),lastSearchQuery);
             }
@@ -550,7 +559,7 @@ public final class Panels {
         JSONObject pref=v.c.getPrefs();if(pref==null)pref=new JSONObject();
         switch(sub){
             case 1:return new String[]{"Vídeo   ·   "+("compatible".equals(pref.optString("renderMode"))?"Compatible":"Fluido"),"Autoplay   ·   "+on(pref.optBoolean("autoplay",true)),"Subtítulos   ·   "+on(!pref.optBoolean("subtitlesOff",true)),"Búfer de reproducción","Volver"};
-            case 2:return new String[]{"Activar o desactivar","Cambiar PIN","Categorías protegidas","Canales protegidos","Volver"};
+            case 2:return new String[]{"Estado   ·   "+on(Modals.isParentalEnabled(v.c)),"Cambiar PIN","Categorías protegidas","Canales protegidos","Volver"};
             case 3:return new String[]{"Cancelar","Recargar biblioteca"};
             case 4:return new String[]{"Exportar configuración","Importar configuración","Volver"};
             case 5:return new String[]{"Cancelar","Cerrar sesión"};
@@ -579,7 +588,7 @@ public final class Panels {
             lastMoreIndex=clamp(i,MORE.length);
             if(i<2){football=i==1;c.navigate("sports");}
             else if(i==2)c.openMultiScreen(null);
-            else if(i==6)c.setRoute("profiles");
+            else if(i==6)modals.open(v,"profiles",appVersion);
             else c.navigate(new String[]{"","","","recordings","downloads","random","","settings"}[i]);
             return;
         }
@@ -588,10 +597,10 @@ public final class Panels {
             if(i==0)c.setting("renderMode","compatible".equals(pref.optString("renderMode"))?"smooth":"compatible");
             if(i==1)c.setting("autoplay",!pref.optBoolean("autoplay",true));
             if(i==2)c.setting("subtitlesOff",!pref.optBoolean("subtitlesOff",true));
-            if(i==3)c.setModal("buffer");
+            if(i==3)modals.open(v,"buffer",appVersion);
             if(i==4){sub=0;index=1;}
         }else if(sub==2){
-            if(i==4){sub=0;index=3;}else c.setModal(new String[]{"parental-enabled","parental-pin","parental-categories","parental-channels"}[i]);
+            if(i==4){sub=0;index=3;}else modals.open(v,new String[]{"parental-enabled","parental-pin","parental-categories","parental-channels"}[i],appVersion);
         }else if(sub==3){if(i==1)c.reloadLibrary();sub=0;index=5;}
         else if(sub==4){
             if(i==0)runBackupAsync(v,false);
@@ -602,8 +611,9 @@ public final class Panels {
             else{sub=0;index=8;}
         }
         else if(i==0){v.light=!v.light;v.getContext().getSharedPreferences("ff_ui",0).edit().putBoolean("light",v.light).apply();v.cache.evictAll();}
-        else if(i==2)c.setRoute("profiles");
-        else if(i==4||i==7)c.setModal(i==4?"network":"licenses");
+        else if(i==2)modals.open(v,"profiles",appVersion);
+        else if(i==4)modals.open(v,"network",appVersion);
+        else if(i==7)modals.open(v,"licenses",appVersion);
         else if(i==6){sub=4;index=0;backupStatus="";}
         else if(i==8){sub=5;index=0;}
         else{sub=i==1?1:i==3?2:3;index=0;}
@@ -613,7 +623,20 @@ public final class Panels {
     static boolean key(Cinema v,KeyEvent e){
         Panels p=of(v);
         NativeTvController c=v.c;
-        if(!c.getModal().isEmpty()||!c.getTrailerId().isEmpty())return false;
+        if(!c.getTrailerId().isEmpty())return false;
+        if(p.modals.isOpen()){
+            int k=e.getKeyCode();
+            boolean ok=k==KEYCODE_DPAD_CENTER||k==KEYCODE_ENTER||k==KEYCODE_NUMPAD_ENTER,back=k==KEYCODE_BACK||k==KEYCODE_ESCAPE;
+            int dx=k==KEYCODE_DPAD_LEFT?-1:k==KEYCODE_DPAD_RIGHT?1:0,dy=k==KEYCODE_DPAD_UP?-1:k==KEYCODE_DPAD_DOWN?1:0;
+            boolean numKey=p.modals.isPinMode()&&((k>=KEYCODE_0&&k<=KEYCODE_9)||k==KEYCODE_DEL);
+            if(!ok&&!back&&dx==0&&dy==0&&!numKey)return true;
+            long now=SystemClock.uptimeMillis();
+            if(e.getAction()!=ACTION_DOWN||e.getRepeatCount()>0&&(ok||back||numKey||now-p.lastKey<105))return true;
+            p.lastKey=now;
+            if(numKey)return p.modals.keyDigit(v,k==KEYCODE_DEL?-1:(k-KEYCODE_0));
+            return p.modals.key(v,dx,dy,ok,back);
+        }
+        if(!c.getModal().isEmpty())return false;
         int k=e.getKeyCode();
         TvItem playerItem=c.getPlayer();
         boolean media=playerItem!=null||c.getMultiActive();
@@ -788,12 +811,12 @@ public final class Panels {
                     }else{
                         int chosen=singleActs[clamp(p.action,singleActs.length)];
                         if(chosen==PlayerControls.ACT_PAUSE){c.control("pause",!"paused".equals(c.getPlaybackState()));p.hud=false;}
-                        else if(chosen==PlayerControls.ACT_AUDIO){c.setModal("audio");p.hud=false;}
-                        else if(chosen==PlayerControls.ACT_SUBTITLE){c.setModal("subtitle");p.hud=false;}
+                        else if(chosen==PlayerControls.ACT_AUDIO){p.hud=false;p.modals.open(v,"audio",p.appVersion);}
+                        else if(chosen==PlayerControls.ACT_SUBTITLE){p.hud=false;p.modals.open(v,"subtitle",p.appVersion);}
                         else if(chosen==PlayerControls.ACT_QUALITY){p.togglePlaybackQuality(v);p.hud=false;}
                         else if(chosen==PlayerControls.ACT_VIDEO_MODE){p.toggleVideoEngine(v,now);p.hud=false;}
                         else if(chosen==PlayerControls.ACT_NEXT_EPISODE&&nextEp!=null){p.nextPrompt=false;p.hud=false;c.play(nextEp,false,false);}
-                        else if(chosen==PlayerControls.ACT_RECORD){c.setModal("record");p.hud=false;}
+                        else if(chosen==PlayerControls.ACT_RECORD){p.hud=false;p.modals.open(v,"record",p.appVersion);}
                     }
                 }else p.action=clamp(p.action+dx,c.getMultiActive()?MULTI_HUD.length:singleActs.length);
                 if(!p.hud){p.until=0;p.hudSig=0;p.multiPicker=false;}else p.hudSig=hudState(c);
@@ -829,7 +852,7 @@ public final class Panels {
         }else if(page.equals("recordings")){
             if(dx<0&&!delete)v.rail=true;else if(dx!=0)delete=dx>0;
             index=clamp(index+dy,entries.size());if(dy!=0)delete=false;
-            if(ok&&!entries.isEmpty()){JSONObject j=entries.get(index);if(delete){c.setModalData(j);c.setModal("record-delete");delete=false;}else c.recording("open",j);}
+            if(ok&&!entries.isEmpty()){JSONObject j=entries.get(index);if(delete){delete=false;modals.openRecordDelete(v,j,appVersion);}else c.recording("open",j);}
         }else if(page.equals("random")){
             if(dx<0&&index%5==0)v.rail=true;
             else if(ok){if(series.isEmpty())c.random("series",false);else c.playRandomEpisodeOfSeries(series.get(index));}
@@ -864,13 +887,15 @@ public final class Panels {
         Panels p=of(v);
         if(p.details&&v.c.getDetail()==null){p.details=false;p.index=0;}
         boolean hasMedia=v.c.getPlayer()!=null||v.c.getMultiActive();
-        boolean media=v.c.getModal().isEmpty()&&hasMedia&&(p.until>SystemClock.uptimeMillis()||p.nextPrompt);
-        boolean searchOverlay=!media&&p.sheet.isEmpty()&&!v.paused&&v.page.equals(p.page)&&v.page.equals("search")&&v.mode().equals("search");
-        if(!media&&p.sheet.isEmpty()&&!searchOverlay&&(v.paused||!v.page.equals(p.page)||!p.options()&&route(v.page).isEmpty()))return false;
+        boolean modalOverlay=p.modals.isOpen();
+        boolean media=!modalOverlay&&v.c.getModal().isEmpty()&&hasMedia&&(p.until>SystemClock.uptimeMillis()||p.nextPrompt);
+        boolean searchOverlay=!media&&!modalOverlay&&p.sheet.isEmpty()&&!v.paused&&v.page.equals(p.page)&&v.page.equals("search")&&v.mode().equals("search");
+        if(!media&&!modalOverlay&&p.sheet.isEmpty()&&!searchOverlay&&(v.paused||!v.page.equals(p.page)||!p.options()&&route(v.page).isEmpty()))return false;
         int n=canvas.save();v.g=canvas;
         try{
             canvas.scale(v.getWidth()/1280f,v.getHeight()/720f);
-            if(media)p.controls(v);
+            if(modalOverlay)p.modals.draw(v,hasMedia);
+            else if(media)p.controls(v);
             else if(!p.sheet.isEmpty())p.dialog(v);
             else if(searchOverlay){
                 canvas.drawColor(BLACK);
@@ -921,10 +946,9 @@ public final class Panels {
         v.text(active?"← Teclado   ·   ↑ Tipo   ·   → Eliminar   ·   OK Buscar":"→ Desde el teclado para recientes y voz",560,664,16,DIM,660,false);
     }
     void dialog(Cinema v){
-        String label=sheet.startsWith("parental")||sheet.equals("unlock")?"Control parental":sheet.startsWith("profile")?"Perfiles":sheet.startsWith("download")?"Descargas":sheet.equals("record")?"Grabación":sheet.equals("record-delete")?"Eliminar grabación":sheet.equals("network")?"Red":sheet.equals("buffer")?"Búfer de vídeo":sheet.equals("licenses")?"Licencias":sheet.equals("sports-signals")?"Señales deportivas":"Opciones";
-        v.box(0,0,1280,63,BLACK,0);v.brand();v.text(label,246,49,21,WHITE,655,true);
+        String label=sheet.startsWith("download")?"Descargas":"Opciones";
+        v.box(0,0,1280,128,BLACK,0);v.brand();v.text(label,246,49,21,WHITE,655,true);
         v.text("Atrás   Volver",1043,47,17,DIM,199,false);v.box(0,62,1280,2,RED,0);
-        v.box(0,64,1280,64,BLACK,0);
         v.box(0,128,70,592,BLACK,0);v.box(1210,128,70,592,BLACK,0);v.box(0,706,1280,14,BLACK,0);
     }
     void controls(Cinema v){

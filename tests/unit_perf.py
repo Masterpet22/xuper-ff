@@ -420,6 +420,9 @@ public class KeyEvent {
     public static final int KEYCODE_INFO = 165;
     public static final int KEYCODE_CHANNEL_UP = 166;
     public static final int KEYCODE_CHANNEL_DOWN = 167;
+    public static final int KEYCODE_0 = 7;
+    public static final int KEYCODE_9 = 16;
+    public static final int KEYCODE_DEL = 67;
     private final int action, code, repeat;
     public KeyEvent(int action, int code) { this(action, code, 0); }
     public KeyEvent(int action, int code, int repeat) { this.action = action; this.code = code; this.repeat = repeat; }
@@ -607,8 +610,11 @@ public class JSONObject {
         return o instanceof Boolean ? (Boolean) o : def;
     }
     public int optInt(String k) {
+        return optInt(k, 0);
+    }
+    public int optInt(String k, int def) {
         Object o = map.get(k);
-        return o instanceof Number ? ((Number) o).intValue() : 0;
+        return o instanceof Number ? ((Number) o).intValue() : def;
     }
     public long optLong(String k) {
         Object o = map.get(k);
@@ -793,7 +799,7 @@ import java.util.zip.GZIPOutputStream;
 import org.json.*;
 
 class MockItem extends TvItem {
-    String kind, name, key, poster, id = "", seriesId = "";
+    String kind, name, key, poster, id = "", seriesId = "", category = "", quality = "", originalName = "";
     boolean episode;
     int season, number;
     MockItem(String k, String n, String keyVal) { kind = k; name = n; key = keyVal; id = keyVal; }
@@ -807,6 +813,9 @@ class MockItem extends TvItem {
     String getId() { return id; }
     String getSeriesId() { return seriesId; }
     boolean getEpisode() { return episode; }
+    String getCategory() { return category; }
+    String getQuality() { return quality; }
+    String getOriginalName() { return originalName; }
     int getSeason() { return season; }
     int getNumber() { return number; }
 }
@@ -832,6 +841,20 @@ class MockCtrl extends NativeTvController {
     List<String> hiddenKeys = new ArrayList<>();
     List<Integer> recordCalls = new ArrayList<>();
     List<Boolean> chromeCalls = new ArrayList<>();
+    List<String> routeCalls = new ArrayList<>();
+    List<String> profileCalls = new ArrayList<>();
+    List<String> parentalCalls = new ArrayList<>();
+    List<String> pinCalls = new ArrayList<>();
+    List<String> unlockCalls = new ArrayList<>();
+    List<String> recordingCalls = new ArrayList<>();
+    String diagnostics = "", catalogMessage = "", sportsActiveTitle = "";
+    boolean catalogReady = true;
+    int networkTestCalls = 0;
+    JSONObject server, account, playback, modalData;
+    Map<String, List<JSONObject>> categoriesMap = new HashMap<>();
+    Map<String, List<TvItem>> catalogsMap = new HashMap<>();
+    List<TvItem> signalsList = new ArrayList<>();
+    List<JSONObject> recordsList = new ArrayList<>();
     int logoutCalls = 0;
     List<TvItem> episodes = new ArrayList<>();
     int nextSeconds = 0;
@@ -852,10 +875,13 @@ class MockCtrl extends NativeTvController {
     String getTrailerId() { return trailerId; }
     JSONObject getPrefs() { return prefs; }
     JSONObject getMetadata() { return meta; }
-    void setModal(String k) { modalCalls.add(k); }
-    void setModalData(JSONObject j) {}
-    void setRoute(String s) {}
-    void setting(String k, Object v) { settingCalls.add(k + "=" + v); }
+    void setModal(String k) { modal = k == null ? "" : k; modalCalls.add(k); }
+    void setModalData(JSONObject j) { modalData = j; }
+    void setRoute(String s) { routeCalls.add(s); }
+    void setting(String k, Object v) {
+        settingCalls.add(k + "=" + v);
+        if (prefs != null) prefs.put(k, v);
+    }
     void navigate(String s) {}
     void openMultiScreen(TvItem t) {}
     void reloadLibrary() {}
@@ -869,8 +895,8 @@ class MockCtrl extends NativeTvController {
     void openSportsEvent(JSONObject j) {}
     void openSportsChannel(JSONObject j) {}
     void loadSportsChannelGroup(JSONObject j, boolean f) {}
-    List<JSONObject> getRecords() { return Collections.emptyList(); }
-    void recording(String a, JSONObject j) {}
+    List<JSONObject> getRecords() { return recordsList; }
+    void recording(String a, JSONObject j) { recordingCalls.add(a + ":" + (j == null ? "" : j.optString("title"))); }
     void random(String s, boolean b) {}
     void playRandomEpisodeOfSeries(TvItem t) {}
     List<TvItem> getEpisodes() { return episodes; }
@@ -919,6 +945,40 @@ class MockCtrl extends NativeTvController {
     void setPlaybackDuration(double d) { dur = d; }
     void setPlaybackState(String s) { state = s; }
     void setChrome(boolean b) { chromeCalls.add(b); }
+    String getDiagnostics() { return diagnostics; }
+    JSONObject getServer() { return server; }
+    void testNetwork() {
+        networkTestCalls++;
+        modal = "network";
+        diagnostics = "Servidor XUPER TV disponible · 42 ms";
+    }
+    boolean getCatalogReady() { return catalogReady; }
+    String getCatalogMessage() { return catalogMessage; }
+    JSONObject getAccount() { return account; }
+    void selectProfile(JSONObject profile, String pin) {
+        profileCalls.add("select:" + (profile == null ? "" : profile.optString("id")) + ":" + pin);
+    }
+    void profileAction(String action, String id, String name, int avatar, String pin) {
+        profileCalls.add(action + ":" + id + ":" + name + ":" + avatar + ":" + pin);
+    }
+    void parentalEnabled(boolean enabled, String pin) {
+        parentalCalls.add("enabled:" + enabled + ":" + pin);
+    }
+    void pin(String mode, String currentPin, String nextPin, String profileId) {
+        pinCalls.add(mode + ":" + currentPin + "->" + nextPin + ":" + profileId);
+    }
+    void parentalBlock(TvItem item, String kind, String category, String pin) {
+        parentalCalls.add("block:" + (item == null ? "" : item.getId()) + ":" + kind + ":" + category + ":" + pin);
+    }
+    void unlock(String pin) { unlockCalls.add(pin); }
+    Map getCategories() { return categoriesMap; }
+    Map getCatalogs() { return catalogsMap; }
+    JSONObject getPlayback() { return playback; }
+    List<TvItem> getSignals() { return signalsList; }
+    List<JSONObject> getSportsActiveStreams() { return Collections.emptyList(); }
+    String getSportsActiveTitle() { return sportsActiveTitle; }
+    void playSportsItem(TvItem item, boolean force) { play(item, false, false); }
+    JSONObject getModalData() { return modalData; }
 }
 
 class MockCinema extends Cinema {
@@ -1538,15 +1598,17 @@ public class SuiteTv {
         }
         assert Panels.of(v).action == 5;
         assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER));
-        assert !Panels.of(v).hud && ctrl.modalCalls.contains("record");
-        ctrl.player = null;
-        Panels.of(v).sheet = "record";
+        assert !Panels.of(v).hud && ctrl.modalCalls.isEmpty();
+        assert "record".equals(Panels.of(v).modals.active);
         v.drawnTexts.clear();
-        Panels.of(v).dialog(v);
+        assert Panels.draw(v, canvas);
         boolean sawRecHeader = false;
-        for (String s : v.drawnTexts) if ("Grabación".equals(s)) sawRecHeader = true;
+        for (String s : v.drawnTexts) if ("Grabar TV en vivo".equals(s)) sawRecHeader = true;
         assert sawRecHeader;
-        Panels.of(v).sheet = "";
+        ctrl.recordCalls.clear();
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER));
+        assert !Panels.of(v).modals.isOpen() && ctrl.recordCalls.contains(60);
+        ctrl.player = null;
 
         // Fuera del reproductor, INFO y teclas multimedia no interceptan
         ctrl.player = null;
@@ -2487,6 +2549,238 @@ public class SuiteTv {
         }
     }
 
+    static void testModals() {
+        MockCtrl ctrl = new MockCtrl();
+        MockCinema v = new MockCinema(ctrl);
+        Canvas canvas = new Canvas();
+        v.page = "settings";
+
+        // 1. Búfer de reproducción (bufferMs) sin invocar setModal("buffer")
+        ctrl.prefs = new JSONObject()
+            .put("bufferMs", 15000)
+            .put("profileId", "p1")
+            .put("profiles", new JSONArray()
+                .put(new JSONObject().put("id", "p1").put("name", "Principal").put("avatar", 0).put("hasPin", false))
+                .put(new JSONObject().put("id", "p2").put("name", "Invitado").put("avatar", 2).put("hasPin", true)))
+            .put("parental", new JSONObject()
+                .put("enabled", false)
+                .put("hasPin", true)
+                .put("blockedChannels", new JSONArray().put("ch-2"))
+                .put("blockedCategories", new JSONObject().put("live", new JSONArray().put("c1"))));
+        Panels.update(v);
+        Panels p = Panels.of(v);
+        p.sub = 1;
+        p.index = 3; // Búfer de reproducción
+        ctrl.modalCalls.clear();
+        ctrl.settingCalls.clear();
+        p.select(v);
+        assert ctrl.modalCalls.isEmpty();
+        assert "buffer".equals(p.modals.active) && p.modals.bufferSavedIdx == 2 && p.modals.index == 2;
+        v.drawnTexts.clear();
+        assert Panels.draw(v, canvas);
+        boolean sawBufTitle = false;
+        for (String s : v.drawnTexts) if ("Búfer de reproducción".equals(s)) sawBufTitle = true;
+        assert sawBufTitle;
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT));
+        assert p.modals.index == 3;
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER));
+        assert ctrl.settingCalls.contains("bufferMs=20000") && p.modals.bufferSavedIdx == 3;
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK));
+        assert !p.modals.isOpen();
+
+        // 2. Red: testNetwork() y limpieza inmediata de modal sin exponer v.base
+        ctrl.server = new JSONObject().put("host", "portal.xuper.local").put("server_protocol", "https").put("timezone", "America/Santo_Domingo");
+        ctrl.diagnostics = "";
+        ctrl.catalogReady = true;
+        ctrl.catalogMessage = "169 canales RD";
+        ctrl.networkTestCalls = 0;
+        p.sub = 0;
+        p.index = 4; // Red
+        p.select(v);
+        assert "network".equals(p.modals.active);
+        assert ctrl.networkTestCalls == 1;
+        assert ctrl.modal.isEmpty();
+        assert p.modals.netDiagLine.contains("42 ms") && p.modals.netState == 1;
+        v.drawnTexts.clear();
+        assert Panels.draw(v, canvas);
+        boolean sawNetTitle = false;
+        for (String s : v.drawnTexts) if ("Estado de red y servidor".equals(s)) sawNetTitle = true;
+        assert sawNetTitle;
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT));
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER));
+        assert !p.modals.isOpen();
+
+        // 3. Licencias: desplazamiento y cierre en Cinema
+        p.sub = 0;
+        p.index = 7; // Licencias
+        p.select(v);
+        assert "licenses".equals(p.modals.active) && p.modals.scroll == 0;
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN));
+        assert p.modals.scroll == 1;
+        v.drawnTexts.clear();
+        assert Panels.draw(v, canvas);
+        boolean sawLicTitle = false;
+        for (String s : v.drawnTexts) if ("Licencias y créditos".equals(s)) sawLicTitle = true;
+        assert sawLicTitle;
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER));
+        assert !p.modals.isOpen();
+
+        // 4. Perfiles y teclado PIN (sin setRoute("profiles"))
+        ctrl.routeCalls.clear();
+        ctrl.profileCalls.clear();
+        p.sub = 0;
+        p.index = 2; // Cambiar de perfil
+        p.select(v);
+        assert ctrl.routeCalls.isEmpty();
+        assert "profiles".equals(p.modals.active) && p.modals.profItems.size() == 2 && p.modals.index == 0;
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN));
+        assert p.modals.index == 1; // Invitado (hasPin=true)
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER));
+        assert "pin".equals(p.modals.active);
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_0 + 1));
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_0 + 2));
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_0 + 3));
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_9));
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL));
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_0 + 4));
+        assert "1234".equals(p.modals.pinInput) && p.modals.pinKey == 11;
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER));
+        assert !p.modals.isOpen() && ctrl.profileCalls.contains("select:p2:1234");
+
+        // PIN de perfil y eliminación de perfil secundario con PIN
+        p.modals.open(v, "profiles", "2.3p5");
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN));
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT));
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT));
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT));
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER));
+        assert "pin".equals(p.modals.active);
+        for (int d : new int[]{1, 2, 3, 4}) assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_0 + d));
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER));
+        for (int d : new int[]{5, 6, 7, 8}) assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_0 + d));
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER));
+        assert ctrl.pinCalls.contains("profile:1234->5678:p2");
+        assert "profiles".equals(p.modals.active);
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT));
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER));
+        assert "pin".equals(p.modals.active);
+        for (int d : new int[]{5, 6, 7, 8}) assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_0 + d));
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER));
+        assert ctrl.profileCalls.contains("delete:p2:Invitado:2:5678");
+        p.modals.close(v);
+
+        // 5. Control parental: activar, cambiar PIN, categorías, canales y unlock
+        ctrl.parentalCalls.clear();
+        ctrl.pinCalls.clear();
+        p.sub = 2;
+        p.index = 0;
+        p.select(v);
+        assert "pin".equals(p.modals.active);
+        for (int d : new int[]{2, 4, 6, 8}) assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_0 + d));
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER));
+        assert ctrl.parentalCalls.contains("enabled:true:2468");
+
+        p.sub = 2;
+        p.index = 1;
+        p.select(v);
+        for (int d : new int[]{2, 4, 6, 8}) assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_0 + d));
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER));
+        for (int d : new int[]{1, 3, 5, 7}) assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_0 + d));
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER));
+        assert ctrl.pinCalls.contains("parental:2468->1357:");
+
+        ctrl.categoriesMap.put("live", Arrays.asList(
+            new JSONObject().put("category_id", "c1").put("category_name", "Deportes"),
+            new JSONObject().put("category_id", "c2").put("category_name", "Noticias")));
+        p.sub = 2;
+        p.index = 2;
+        p.select(v);
+        assert "parental-categories".equals(p.modals.active) && p.modals.catIds.size() == 2 && p.modals.catBlocked[0];
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN));
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER));
+        assert ctrl.parentalCalls.contains("block::live:c2:1357");
+        p.modals.close(v);
+
+        MockItem ch1 = new MockItem("live", "Canal 1", "ch-1");
+        MockItem ch2 = new MockItem("live", "Canal Adultos", "ch-2");
+        ctrl.catalogsMap.put("live", Arrays.<TvItem>asList(ch1, ch2));
+        p.sub = 2;
+        p.index = 3;
+        p.select(v);
+        assert "parental-channels".equals(p.modals.active) && p.modals.chanItems.size() == 2 && !p.modals.chanBlocked[0] && p.modals.chanBlocked[1];
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER));
+        assert ctrl.parentalCalls.contains("block:ch-1:::1357");
+        p.modals.close(v);
+
+        ctrl.unlockCalls.clear();
+        ctrl.modalData = new JSONObject().put("name", "Canal Adultos");
+        ctrl.modal = "unlock";
+        Panels.update(v);
+        assert ctrl.modal.isEmpty() && "pin".equals(p.modals.active);
+        for (int d : new int[]{1, 3, 5, 7}) assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_0 + d));
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER));
+        assert ctrl.unlockCalls.contains("1357") && !p.modals.isOpen();
+
+        // 6. Audio y Subtítulos sobre reproducción (overMedia)
+        ctrl.player = new MockItem("movie", "Película Demo", "mov-aud");
+        ctrl.dur = 5400.0;
+        ctrl.playback = new JSONObject()
+            .put("audioTrack", 1)
+            .put("audioTracks", new JSONArray()
+                .put(new JSONObject().put("id", 1).put("name", "Español"))
+                .put(new JSONObject().put("id", 2).put("name", "Inglés")))
+            .put("subtitleTrack", -1)
+            .put("subtitleTracks", new JSONArray()
+                .put(new JSONObject().put("id", 10).put("name", "Español (SRT)")));
+        Panels.update(v);
+        ctrl.controlCalls.clear();
+        p.modals.open(v, "audio", "2.3p5");
+        assert "audio".equals(p.modals.active) && p.modals.trackIds.length == 2 && p.modals.index == 0;
+        assert Panels.draw(v, canvas);
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN));
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER));
+        assert ctrl.controlCalls.contains("audio=2") && !p.modals.isOpen();
+
+        ctrl.controlCalls.clear();
+        ctrl.settingCalls.clear();
+        p.modals.open(v, "subtitle", "2.3p5");
+        assert "subtitle".equals(p.modals.active) && p.modals.trackIds.length == 2 && p.modals.index == 0;
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN));
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER));
+        assert ctrl.settingCalls.contains("subtitlesOff=false") && ctrl.controlCalls.contains("subtitle=10");
+        ctrl.player = null;
+        Panels.update(v);
+
+        // 7. Eliminar grabación en Cinema (record-delete) sin setModal
+        ctrl.recordsList = Arrays.asList(new JSONObject().put("title", "Partido Final"));
+        ctrl.recordingCalls.clear();
+        ctrl.modalCalls.clear();
+        v.page = "recordings";
+        Panels.update(v);
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT));
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER));
+        assert ctrl.modalCalls.isEmpty() && "record-delete".equals(p.modals.active) && p.modals.index == 0;
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT));
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER));
+        assert ctrl.recordingCalls.contains("delete:Partido Final") && !p.modals.isOpen();
+
+        // 8. Señales deportivas (sports-signals) interceptado y reproducido
+        MockItem sig1 = new MockItem("live", "ESPN", "sig-1");
+        sig1.originalName = "ESPN HD"; sig1.quality = "1080p"; sig1.category = "Deportes";
+        MockItem sig2 = new MockItem("live", "Fox Sports", "sig-2");
+        sig2.originalName = "Fox Sports 2"; sig2.quality = "720p"; sig2.category = "Deportes";
+        ctrl.signalsList = Arrays.<TvItem>asList(sig1, sig2);
+        ctrl.sportsActiveTitle = "Final Liga";
+        ctrl.playedCalls.clear();
+        ctrl.modal = "sports-signals";
+        Panels.update(v);
+        assert ctrl.modal.isEmpty() && "sports-signals".equals(p.modals.active) && p.modals.signalItems.size() == 2;
+        assert Panels.draw(v, canvas);
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN));
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER));
+        assert ctrl.playedCalls.contains("sig-2") && !p.modals.isOpen();
+    }
+
     public static void main(String[] args) throws Exception {
         rd.SuiteFeeds.run();
         testTimeline();
@@ -2496,9 +2790,10 @@ public class SuiteTv {
         testMemoryGuard();
         testPosterLoader();
         testPanels();
+        testModals();
         testGuide();
         testFilmStrip();
-        System.out.println("Pruebas de rendimiento (Panels, Feeds, Guide, FilmStrip, Timeline, FastTV, PlayerFix, PlayerControls, MemoryGuard, PosterLoader): OK");
+        System.out.println("Pruebas de rendimiento (Panels, Modals, Feeds, Guide, FilmStrip, Timeline, FastTV, PlayerFix, PlayerControls, MemoryGuard, PosterLoader): OK");
     }
 }
 """
@@ -2602,6 +2897,37 @@ def verify_bytecode(out_dir: Path) -> None:
     # Confirmar eliminación de Vista clásica en Cinema.smali
     assert "Vista cl\\u00e1sica" not in cinema_code, "Cinema.smali aún contiene el toast de Vista clásica"
     assert '"classic22"' not in cinema_code, "Cinema.smali aún lee/escribe la preferencia classic22"
+
+    # Confirmar ausencia de asignaciones en todos los métodos de dibujo de Modals.java y sellado de v.base
+    javap_modals = subprocess.check_output(
+        ["javap", "-c", "-p", str(out_dir / "com/xupertv/plus/tv/Modals.class")]
+    ).decode("latin-1").replace("\r\n", "\n")
+    for mname in (
+        "void draw(com.xupertv.plus.tv.Cinema, boolean);",
+        "private void drawBuffer(com.xupertv.plus.tv.Cinema);",
+        "private void drawNetwork(com.xupertv.plus.tv.Cinema);",
+        "private void drawLicenses(com.xupertv.plus.tv.Cinema);",
+        "private void drawPin(com.xupertv.plus.tv.Cinema);",
+        "private void drawProfiles(com.xupertv.plus.tv.Cinema);",
+        "private void drawParentalCategories(com.xupertv.plus.tv.Cinema);",
+        "private void drawParentalChannels(com.xupertv.plus.tv.Cinema);",
+        "private void drawTracks(com.xupertv.plus.tv.Cinema, boolean);",
+        "private void drawRecord(com.xupertv.plus.tv.Cinema);",
+        "private void drawRecordDelete(com.xupertv.plus.tv.Cinema);",
+        "private void drawSignals(com.xupertv.plus.tv.Cinema);",
+    ):
+        start_idx = javap_modals.index(mname)
+        end_idx = javap_modals.find("\n\n", start_idx)
+        body = javap_modals[start_idx:] if end_idx < 0 else javap_modals[start_idx:end_idx]
+        for line in body.splitlines():
+            assert " new " not in line, f"Asignación innecesaria en Modals.{mname}: {line}"
+    panels_src = (SRC / "Panels.java").read_text(encoding="utf-8")
+    for forbidden in (
+        'setModal("buffer")', 'setModal("network")', 'setModal("licenses")',
+        'setModal("audio")', 'setModal("subtitle")', 'setModal("record")',
+        'setModal("record-delete")', 'setRoute("profiles")', '.89f',
+    ):
+        assert forbidden not in panels_src, f"Panels.java aún contiene delegación clásica: {forbidden}"
 
 
 def verify_packaging() -> None:
@@ -2759,7 +3085,7 @@ def main() -> None:
         verify_bytecode(out_real)
 
         # 2. Compilar y ejecutar la suite de comportamiento con stubs no nativos
-        for name in ("Panels.java", "SearchHistory.java", "Backup.java", "Timeline.java", "FastTV.java", "PlayerFix.java", "PlayerControls.java", "MemoryGuard.java", "PosterLoader.java", "Guide.java", "FilmStrip.java", "FFmpegSession.java", "FFmpegKitConfig.java", "FFmpegKit.java", "MediaPlayer.java", "Media.java", "LibVLC.java"):
+        for name in ("Panels.java", "Modals.java", "SearchHistory.java", "Backup.java", "Timeline.java", "FastTV.java", "PlayerFix.java", "PlayerControls.java", "MemoryGuard.java", "PosterLoader.java", "Guide.java", "FilmStrip.java", "FFmpegSession.java", "FFmpegKitConfig.java", "FFmpegKit.java", "MediaPlayer.java", "Media.java", "LibVLC.java"):
             shutil.copy(SRC / name, test_src / name)
         shutil.copy(SRC / "Feeds.java", test_src / "Feeds.java")
 
