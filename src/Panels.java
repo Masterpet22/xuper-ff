@@ -137,10 +137,10 @@ public final class Panels {
         v.invalidate();
         final Context ctx=v.getContext();
         final NativeTvController c=v.c;
-        final boolean curLight=v.light,curClassic=v.classic;
+        final boolean curLight=v.light;
         new Thread(new Runnable(){
             @Override public void run(){
-                final Backup.Result res=doImport?Backup.importFromContext(ctx,c):Backup.exportToContext(ctx,c,curLight,curClassic);
+                final Backup.Result res=doImport?Backup.importFromContext(ctx,c):Backup.exportToContext(ctx,c,curLight,false);
                 ((View)v).post(new Runnable(){
                     @Override public void run(){
                         backupBusy=false;
@@ -437,7 +437,7 @@ public final class Panels {
             if(sig!=hudSig){hudSig=sig;v.invalidate();}
         }else hudSig=0;
         if(details&&c.getDetail()==null){details=false;index=0;v.invalidate();}
-        String dialog=v.paused&&!v.classic&&id.isEmpty()&&c.getTrailerId().isEmpty()?c.getModal():"";
+        String dialog=v.paused&&id.isEmpty()&&c.getTrailerId().isEmpty()?c.getModal():"";
         if(!dialog.equals(sheet)){
             sheet=dialog;boolean active=!dialog.isEmpty();
             if(v.base!=null){
@@ -446,7 +446,7 @@ public final class Panels {
             }
             v.invalidate();
         }
-        if(v.paused||v.classic)return;
+        if(v.paused)return;
         if(!page.equals(v.page)){
             if(page.equals("search")&&lastSearchQuery.length()>=2){
                 recentSearches=SearchHistory.add(v.getContext(),lastSearchQuery);
@@ -499,11 +499,28 @@ public final class Panels {
         for(String key:new String[]{"title","name","eventName","group","categoryLabel"})if(!j.optString(key).isEmpty())return j.optString(key);
         return j.optString("teamAName","Partido")+"   "+j.optString("teamBName");
     }
+    static boolean inHistory(NativeTvController c,TvItem target){
+        if(c==null||target==null)return false;
+        List<TvItem> hist=c.history();
+        if(hist==null||hist.isEmpty())return false;
+        String tk=target.getKey(),ti=target.getId(),ts=target.getSeriesId();
+        for(int i=0;i<hist.size();i++){
+            TvItem h=hist.get(i);
+            if(h==null)continue;
+            if(tk!=null&&!tk.isEmpty()&&tk.equals(h.getKey()))return true;
+            if(ti!=null&&!ti.isEmpty()&&(ti.equals(h.getId())||ti.equals(h.getSeriesId())))return true;
+            if(ts!=null&&!ts.isEmpty()&&ts.equals(h.getSeriesId()))return true;
+        }
+        return false;
+    }
     String[] menu(Cinema v){
         if(details){
             TvItem d=v.c.getDetail();
             boolean isSeries=d!=null&&"series".equals(d.getKind());
-            return new String[]{isSeries?"Episodio al azar":"Descargar película",trailer(v.c).isEmpty()?"Tráiler no disponible":"Ver tráiler","Volver"};
+            String first=isSeries?"Episodio al azar":"Descargar película";
+            String second=trailer(v.c).isEmpty()?"Tráiler no disponible":"Ver tráiler";
+            if(inHistory(v.c,d))return new String[]{first,second,"Quitar de Continuar viendo","Volver"};
+            return new String[]{first,second,"Volver"};
         }
         if(page.equals("more"))return MORE;
         JSONObject pref=v.c.getPrefs();if(pref==null)pref=new JSONObject();
@@ -512,7 +529,8 @@ public final class Panels {
             case 2:return new String[]{"Activar o desactivar","Cambiar PIN","Categorías protegidas","Canales protegidos","Volver"};
             case 3:return new String[]{"Cancelar","Recargar biblioteca"};
             case 4:return new String[]{"Exportar configuración","Importar configuración","Volver"};
-            default:return new String[]{"Modo ligero   ·   "+on(v.light),"Reproducción","Cambiar de perfil","Control parental","Red","Recargar biblioteca","Respaldo de datos","Licencias"};
+            case 5:return new String[]{"Cancelar","Cerrar sesión"};
+            default:return new String[]{"Modo ligero   ·   "+on(v.light),"Reproducción","Cambiar de perfil","Control parental","Red","Recargar biblioteca","Respaldo de datos","Licencias","Cerrar sesión"};
         }
     }
     static String on(boolean val){return val?"Activado":"Desactivado";}
@@ -528,7 +546,8 @@ public final class Panels {
             TvItem d=c.getDetail();
             if(d!=null){
                 if(i==0){if("series".equals(d.getKind()))c.playRandomEpisodeOfSeries(d);else{lastDownloadItem=d;c.probeDownload(d);}}
-                if(i==1&&!trailer(c).isEmpty())c.trailer(trailer(c));
+                else if(i==1&&!trailer(c).isEmpty())c.trailer(trailer(c));
+                else if(i==2&&inHistory(c,d)){c.hide(d);c.setNotice("Quitado de Continuar viendo.");}
             }
             details=false;index=0;return;
         }
@@ -553,18 +572,21 @@ public final class Panels {
             if(i==0)runBackupAsync(v,false);
             else if(i==1)runBackupAsync(v,true);
             else{sub=0;index=6;}
+        }else if(sub==5){
+            if(i==1){sub=0;index=0;c.logout();}
+            else{sub=0;index=8;}
         }
         else if(i==0){v.light=!v.light;v.getContext().getSharedPreferences("ff_ui",0).edit().putBoolean("light",v.light).apply();v.cache.evictAll();}
         else if(i==2)c.setRoute("profiles");
         else if(i==4||i==7)c.setModal(i==4?"network":"licenses");
         else if(i==6){sub=4;index=0;backupStatus="";}
+        else if(i==8){sub=5;index=0;}
         else{sub=i==1?1:i==3?2:3;index=0;}
     }
     boolean options(){return details||page.equals("settings")||page.equals("more");}
     static int clamp(int n,int count){return Math.max(0,Math.min(n,count-1));}
     static boolean key(Cinema v,KeyEvent e){
         Panels p=of(v);
-        if(v.classic)return false;
         NativeTvController c=v.c;
         if(!c.getModal().isEmpty()||!c.getTrailerId().isEmpty())return false;
         int k=e.getKeyCode();
@@ -687,7 +709,7 @@ public final class Panels {
             }else{
                 p.until=now+8000;
                 TvItem nextEp=c.getMultiActive()?null:p.currentNextEpisode(c);
-                int[] singleActs=c.getMultiActive()?null:PlayerControls.singleHudActions(nextEp!=null);
+                int[] singleActs=c.getMultiActive()?null:PlayerControls.singleHudActions(nextEp!=null,liveSingle);
                 if(menuKey){p.hud=!p.hud;p.multiPicker=false;p.zapBanner=false;if(p.hud)p.nextPrompt=false;p.action=0;}
                 else if(back||dy!=0){p.hud=false;p.multiPicker=false;}
                 else if(ok){
@@ -708,6 +730,7 @@ public final class Panels {
                         else if(chosen==PlayerControls.ACT_QUALITY){p.togglePlaybackQuality(v);p.hud=false;}
                         else if(chosen==PlayerControls.ACT_VIDEO_MODE){p.toggleVideoEngine(v,now);p.hud=false;}
                         else if(chosen==PlayerControls.ACT_NEXT_EPISODE&&nextEp!=null){p.nextPrompt=false;p.hud=false;c.play(nextEp,false,false);}
+                        else if(chosen==PlayerControls.ACT_RECORD){c.setModal("record");p.hud=false;}
                     }
                 }else p.action=clamp(p.action+dx,c.getMultiActive()?4:singleActs.length);
                 if(!p.hud){p.until=0;p.hudSig=0;p.multiPicker=false;}else p.hudSig=hudState(c);
@@ -775,7 +798,6 @@ public final class Panels {
         }else if(dx<0)v.rail=true;else if(ok)c.navigate("more");
     }
     static boolean draw(Cinema v,Canvas canvas){
-        if(v.classic)return false;
         Panels p=of(v);
         if(p.details&&v.c.getDetail()==null){p.details=false;p.index=0;}
         boolean hasMedia=v.c.getPlayer()!=null||v.c.getMultiActive();
@@ -828,7 +850,7 @@ public final class Panels {
         v.text(active?"← Teclado   ·   → Eliminar   ·   OK Buscar":"→ Desde el teclado para recientes y voz",560,664,16,DIM,660,false);
     }
     void dialog(Cinema v){
-        String label=sheet.startsWith("parental")||sheet.equals("unlock")?"Control parental":sheet.startsWith("profile")?"Perfiles":sheet.startsWith("download")?"Descargas":sheet.equals("network")?"Red":sheet.equals("buffer")?"Búfer de vídeo":sheet.equals("licenses")?"Licencias":sheet.equals("sports-signals")?"Señales deportivas":"Opciones";
+        String label=sheet.startsWith("parental")||sheet.equals("unlock")?"Control parental":sheet.startsWith("profile")?"Perfiles":sheet.startsWith("download")?"Descargas":sheet.equals("record")?"Grabación":sheet.equals("record-delete")?"Eliminar grabación":sheet.equals("network")?"Red":sheet.equals("buffer")?"Búfer de vídeo":sheet.equals("licenses")?"Licencias":sheet.equals("sports-signals")?"Señales deportivas":"Opciones";
         v.box(0,0,1280,63,BLACK,0);v.brand();v.text(label,246,49,21,WHITE,655,true);
         v.text("Atrás   Volver",1043,47,17,DIM,199,false);v.box(0,62,1280,2,RED,0);
         v.box(0,64,70,656,BLACK,0);v.box(1210,64,70,656,BLACK,0);v.box(0,706,1280,14,BLACK,0);
@@ -865,7 +887,7 @@ public final class Panels {
             for(int i=0;i<btn.length;i++)v.button(btn[i],148+252*i,598,232,i==action);
         }else{
             TvItem nextEp=currentNextEpisode(c);
-            int[] acts=PlayerControls.singleHudActions(nextEp!=null);
+            int[] acts=PlayerControls.singleHudActions(nextEp!=null,PlayerControls.isLiveItem(c.getPlayer()));
             int count=acts.length;
             int gap=count>=6?14:16;
             int bw=(1128-gap*(count-1))/count;
@@ -931,14 +953,15 @@ public final class Panels {
     void drawOptions(Cinema v){
         String[] names=menu(v);int pos=clamp(index,names.length);
         boolean more=page.equals("more");
-        String section=details?"Más opciones":more?"Más":new String[]{"Ajustes","Reproducción","Control parental","Recargar biblioteca","Respaldo de datos"}[sub];
+        String section=details?"Más opciones":more?"Más":new String[]{"Ajustes","Reproducción","Control parental","Recargar biblioteca","Respaldo de datos","Cerrar sesión"}[sub];
         v.fade(370,0,910,720,0x00070707,0xff281117,false);
         v.text(section,96,135,43,WHITE,920,true);
-        for(int i=0;i<names.length;i++)v.button(names[i],96,180+i*59,440,pos==i);
+        int rowStep=names.length>=9?54:59;
+        for(int i=0;i<names.length;i++)v.button(names[i],96,180+i*rowStep,440,pos==i);
         TvItem d=details?v.c.getDetail():null;
         String heading=details?(d==null||d.getName()==null?"":d.getName()):names[pos];
         v.box(600,208,5,53,RED,2);v.text(heading,628,246,29,WHITE,580,true);
-        String help=details?"Elige una acción o pulsa Atrás para volver a la ficha.":more?HELP[pos]:sub==1?"Configura el vídeo, los subtítulos y el inicio automático del siguiente episodio.":sub==2?"Usa el PIN del perfil para administrar el acceso.":sub==3?"La actualización de la biblioteca puede tardar varios minutos.":sub==4?(backupStatus.isEmpty()?"Exporta o importa tus preferencias, favoritos y búsquedas en formato JSON para migrar entre versiones o canales.":backupStatus):new String[]{"Reduce el tamaño de las portadas y muestra una miniatura al avanzar.","Vídeo, subtítulos y reproducción automática.","Elige, crea o edita un perfil.","Protege canales y categorías con un PIN.","Consulta el estado de la conexión.","Actualiza los títulos y canales desde el servidor.","Exporta o importa tus preferencias, favoritos y búsquedas en un archivo JSON.","Licencias de los componentes."}[pos];
+        String help=details?"Elige una acción o pulsa Atrás para volver a la ficha.":more?HELP[pos]:sub==1?"Configura el vídeo, los subtítulos y el inicio automático del siguiente episodio.":sub==2?"Usa el PIN del perfil para administrar el acceso.":sub==3?"La actualización de la biblioteca puede tardar varios minutos.":sub==4?(backupStatus.isEmpty()?"Exporta o importa tus preferencias, favoritos y búsquedas en formato JSON para migrar entre versiones o canales.":backupStatus):sub==5?"Cierra la sesión de tu cuenta en este dispositivo. Tendrás que volver a iniciar sesión para acceder al catálogo.":new String[]{"Reduce el tamaño de las portadas y muestra una miniatura al avanzar.","Vídeo, subtítulos y reproducción automática.","Elige, crea o edita un perfil.","Protege canales y categorías con un PIN.","Consulta el estado de la conexión.","Actualiza los títulos y canales desde el servidor.","Exporta o importa tus preferencias, favoritos y búsquedas en un archivo JSON.","Licencias de los componentes.","Cierra la sesión de tu cuenta actual en este dispositivo."}[pos];
         v.plot(help,630,309,520);v.text(v.profile()+"    /    XUPER FF 2.2",630,582,18,DIM,535,false);
     }
     void drawList(Cinema v){

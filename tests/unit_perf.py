@@ -775,6 +775,10 @@ class MockCtrl extends NativeTvController {
     List<String> tunedCalls = new ArrayList<>();
     List<String> probeCalls = new ArrayList<>();
     List<String> playedCalls = new ArrayList<>();
+    List<String> modalCalls = new ArrayList<>();
+    List<String> hiddenKeys = new ArrayList<>();
+    List<Integer> recordCalls = new ArrayList<>();
+    int logoutCalls = 0;
     List<TvItem> episodes = new ArrayList<>();
     int nextSeconds = 0;
     MainActivity host = new MainActivity() {
@@ -794,7 +798,7 @@ class MockCtrl extends NativeTvController {
     String getTrailerId() { return trailerId; }
     JSONObject getPrefs() { return prefs; }
     JSONObject getMetadata() { return meta; }
-    void setModal(String k) {}
+    void setModal(String k) { modalCalls.add(k); }
     void setModalData(JSONObject j) {}
     void setRoute(String s) {}
     void setting(String k, Object v) { settingCalls.add(k + "=" + v); }
@@ -845,6 +849,9 @@ class MockCtrl extends NativeTvController {
     List<TvItem> recentLiveChannels() { return recentLive; }
     List<TvItem> favorites(String kind) { return "live".equals(kind) ? favLive : Collections.emptyList(); }
     List<TvItem> history() { return histItems; }
+    void hide(TvItem t) { if (t != null) hiddenKeys.add(t.getKey()); }
+    void logout() { logoutCalls++; }
+    void record(int minutes) { recordCalls.add(minutes); }
     boolean favorite(TvItem t) { return t != null && favKeys.contains(t.getKey()); }
     void toggleFavorite(TvItem t) {
         if (t == null) return;
@@ -874,7 +881,7 @@ class MockCinema extends Cinema {
     String mode() { return page; }
     void tile(TvItem t, int x, int y, int w, int h, boolean focus) {}
     void text(String s, float x, float y, float size, int color, float w, boolean bold) { drawnTexts.add(s); }
-    void button(String s, int l, int top, int w, boolean f) {}
+    void button(String s, int l, int top, int w, boolean f) { drawnTexts.add(s); }
     void box(float l, float y, float w, float h, int col, float radius) {}
     void fade(float x, float y, float w, float h, int a, int b, boolean vertical) {}
     void pic(String url, float x, float y, float w, float h, boolean fit) {}
@@ -1261,7 +1268,7 @@ public class SuiteTv {
             String raw = Backup.readLimited(bkFile);
             Backup.Parsed parsed = Backup.parsePayload(raw);
             assert parsed.hasLight && !parsed.light;
-            assert parsed.hasClassic && parsed.classic;
+            assert !parsed.hasClassic && !parsed.classic;
             assert "compatible".equals(parsed.renderMode);
             assert parsed.hasAutoplay && !parsed.autoplay;
             assert parsed.hasSubtitlesOff && !parsed.subtitlesOff;
@@ -1275,12 +1282,23 @@ public class SuiteTv {
             ctrl.favKeys.clear();
             ctrl.favKeys.add("k1");
             int applied = Backup.applyParsed(v.getContext(), ctrl, parsed);
-            assert applied == 5 : "Expected 5 applied settings, got " + applied;
+            assert applied == 4 : "Expected 4 applied settings, got " + applied;
+            assert !v.getContext().getSharedPreferences("ff_ui", 0).getBoolean("classic22", true);
             assert ctrl.settingCalls.contains("renderMode=compatible");
             assert ctrl.settingCalls.contains("autoplay=false");
             assert ctrl.settingCalls.contains("subtitlesOff=false");
             assert ctrl.favKeys.contains("k1") && ctrl.favKeys.contains("k2");
             assert !v.getContext().getSharedPreferences("ff_ui", 0).getBoolean("light", true);
+
+            // Respaldo heredado con "classic22": true debe importarse sin activar Vista clásica
+            String legacyJson = "{\\"schemaVersion\\":1,\\"ffUi\\":{\\"light\\":false,\\"classic22\\":true},\\"prefs\\":{\\"renderMode\\":\\"smooth\\",\\"autoplay\\":true,\\"subtitlesOff\\":true}}";
+            Backup.Parsed legacyParsed = Backup.parsePayload(legacyJson);
+            assert legacyParsed.hasLight && !legacyParsed.light;
+            assert !legacyParsed.hasClassic && !legacyParsed.classic;
+            v.getContext().getSharedPreferences("ff_ui", 0).edit().putBoolean("classic22", true).apply();
+            int legacyApplied = Backup.applyParsed(v.getContext(), ctrl, legacyParsed);
+            assert legacyApplied == 4;
+            assert !v.getContext().getSharedPreferences("ff_ui", 0).getBoolean("classic22", true);
 
             // Rechazar schemaVersion incompatible y tamaño excesivo
             boolean badSchema = false;
@@ -1300,7 +1318,7 @@ public class SuiteTv {
         // Navegar a Ajustes -> Respaldo de datos (sub == 4) y volver
         v.page = "settings";
         Panels.update(v);
-        assert Panels.of(v).menu(v).length == 8 && "Respaldo de datos".equals(Panels.of(v).menu(v)[6]);
+        assert Panels.of(v).menu(v).length == 9 && "Respaldo de datos".equals(Panels.of(v).menu(v)[6]) && "Cerrar sesión".equals(Panels.of(v).menu(v)[8]);
         Panels.of(v).index = 6;
         Panels.of(v).select(v);
         assert Panels.of(v).sub == 4 && Panels.of(v).menu(v).length == 3;
@@ -1308,6 +1326,73 @@ public class SuiteTv {
         Panels.of(v).index = 2;
         Panels.of(v).select(v);
         assert Panels.of(v).sub == 0 && Panels.of(v).index == 6;
+
+        // Navegar a Ajustes -> Cerrar sesión (sub == 5): Cancelar y luego confirmar
+        ctrl.logoutCalls = 0;
+        Panels.of(v).index = 8;
+        Panels.of(v).select(v);
+        assert Panels.of(v).sub == 5 && Panels.of(v).menu(v).length == 2;
+        assert "Cancelar".equals(Panels.of(v).menu(v)[0]) && "Cerrar sesión".equals(Panels.of(v).menu(v)[1]);
+        assert Panels.draw(v, canvas);
+        Panels.of(v).index = 0;
+        Panels.of(v).select(v);
+        assert Panels.of(v).sub == 0 && Panels.of(v).index == 8 && ctrl.logoutCalls == 0;
+        Panels.of(v).select(v);
+        assert Panels.of(v).sub == 5;
+        Panels.of(v).index = 1;
+        Panels.of(v).select(v);
+        assert Panels.of(v).sub == 0 && Panels.of(v).index == 0 && ctrl.logoutCalls == 1;
+
+        // Quitar de Continuar viendo en opciones de detalle
+        MockItem histMovie = new MockItem("movie", "Peli Historial", "mov-h1");
+        ctrl.detail = histMovie;
+        ctrl.histItems.clear();
+        Panels.details(v);
+        assert Panels.of(v).menu(v).length == 3;
+        Panels.of(v).details = false;
+        ctrl.histItems.add(histMovie);
+        Panels.details(v);
+        String[] detailMenu = Panels.of(v).menu(v);
+        assert detailMenu.length == 4 && "Quitar de Continuar viendo".equals(detailMenu[2]);
+        ctrl.hiddenKeys.clear();
+        ctrl.controlCalls.clear();
+        Panels.of(v).index = 2;
+        Panels.of(v).select(v);
+        assert !Panels.of(v).details;
+        assert ctrl.hiddenKeys.contains("mov-h1");
+        assert ctrl.controlCalls.contains("notice:Quitado de Continuar viendo.");
+        ctrl.histItems.clear();
+
+        // Menú rápido de TV en vivo: 6.º botón Grabar abre setModal("record") y diálogo muestra "Grabación"
+        MockItem liveRec = new MockItem("live", "RD: FF Color Vision", "live-rec");
+        ctrl.player = liveRec;
+        ctrl.multiActive = false;
+        ctrl.dur = 0.0;
+        ctrl.modal = "";
+        ctrl.modalCalls.clear();
+        Panels.update(v);
+        Panels.of(v).hud = false;
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MENU));
+        assert Panels.of(v).hud;
+        v.drawnTexts.clear();
+        assert Panels.draw(v, canvas);
+        boolean sawRecordBtn = false;
+        for (String s : v.drawnTexts) if ("Grabar".equals(s)) sawRecordBtn = true;
+        assert sawRecordBtn;
+        for (int step = 0; step < 5; step++) {
+            assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT));
+        }
+        assert Panels.of(v).action == 5;
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER));
+        assert !Panels.of(v).hud && ctrl.modalCalls.contains("record");
+        ctrl.player = null;
+        Panels.of(v).sheet = "record";
+        v.drawnTexts.clear();
+        Panels.of(v).dialog(v);
+        boolean sawRecHeader = false;
+        for (String s : v.drawnTexts) if ("Grabación".equals(s)) sawRecHeader = true;
+        assert sawRecHeader;
+        Panels.of(v).sheet = "";
 
         // Fuera del reproductor, INFO y teclas multimedia no interceptan
         ctrl.player = null;
@@ -1816,6 +1901,10 @@ public class SuiteTv {
         assert "Vídeo: Fluido".equals(PlayerControls.videoModeLabel("smooth"));
         assert PlayerControls.singleHudActions(false).length == 5;
         assert PlayerControls.singleHudActions(true).length == 6;
+        int[] liveActs = PlayerControls.singleHudActions(false, true);
+        assert liveActs.length == 6 && liveActs[5] == PlayerControls.ACT_RECORD;
+        assert "Grabar".equals(PlayerControls.singleHudLabel(PlayerControls.ACT_RECORD, false, PlayerControls.QUALITY_AUTO, "smooth"));
+        assert PlayerControls.singleHudActions(false, false).length == 5;
 
         // Siguiente episodio y aviso al cierre
         MockItem ep1 = new MockItem("series", "Piloto", "ep-1", true, 1, 1);
@@ -2028,6 +2117,10 @@ def verify_bytecode(out_dir: Path) -> None:
         ["javap", "-s", "-p", str(out_dir / "rd/Data.class")]
     ).decode("latin-1")
     assert "public static java.lang.String[][] list();" in javap_data
+
+    # Confirmar eliminación de Vista clásica en Cinema.smali
+    assert "Vista cl\\u00e1sica" not in cinema_code, "Cinema.smali aún contiene el toast de Vista clásica"
+    assert '"classic22"' not in cinema_code, "Cinema.smali aún lee/escribe la preferencia classic22"
 
 
 def verify_packaging() -> None:

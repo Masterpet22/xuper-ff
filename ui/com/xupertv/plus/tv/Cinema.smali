@@ -583,17 +583,7 @@
 
     iput-boolean v0, p0, Lcom/xupertv/plus/tv/Cinema;->light:Z
 
-    invoke-virtual {p1, v1, v2}, Lcom/xupertv/plus/tv/MainActivity;->getSharedPreferences(Ljava/lang/String;I)Landroid/content/SharedPreferences;
-
-    move-result-object p1
-
-    const-string v0, "classic22"
-
-    invoke-interface {p1, v0, v2}, Landroid/content/SharedPreferences;->getBoolean(Ljava/lang/String;Z)Z
-
-    move-result p1
-
-    iput-boolean p1, p0, Lcom/xupertv/plus/tv/Cinema;->classic:Z
+    iput-boolean v2, p0, Lcom/xupertv/plus/tv/Cinema;->classic:Z
 
     return-void
 .end method
@@ -2419,13 +2409,9 @@
     .locals 1
 
     .line 175
-    const/4 v0, 0x1
-
-    invoke-virtual {p0, v0}, Lcom/xupertv/plus/tv/Cinema;->original(Z)V
+    const/4 v0, 0x0
 
     iput-boolean v0, p0, Lcom/xupertv/plus/tv/Cinema;->classic:Z
-
-    iput-boolean v0, p0, Lcom/xupertv/plus/tv/Cinema;->paused:Z
 
     invoke-virtual {p0}, Lcom/xupertv/plus/tv/Cinema;->invalidate()V
 
@@ -4137,104 +4123,9 @@
 
     .line 255
     :goto_0
-    const/16 v5, 0x52
-
     const-string v6, ""
 
-    if-ne v1, v5, :cond_3
-
-    iget-object v5, v0, Lcom/xupertv/plus/tv/Cinema;->c:Lcom/xupertv/plus/tv/NativeTvController;
-
-    invoke-virtual {v5}, Lcom/xupertv/plus/tv/NativeTvController;->getPlayer()Lcom/xupertv/plus/tv/TvItem;
-
-    move-result-object v5
-
-    if-nez v5, :cond_3
-
-    iget-object v5, v0, Lcom/xupertv/plus/tv/Cinema;->c:Lcom/xupertv/plus/tv/NativeTvController;
-
-    invoke-virtual {v5}, Lcom/xupertv/plus/tv/NativeTvController;->getModal()Ljava/lang/String;
-
-    move-result-object v5
-
-    invoke-virtual {v5}, Ljava/lang/String;->isEmpty()Z
-
-    move-result v5
-
-    if-eqz v5, :cond_3
-
-    .line 256
-    if-eqz v2, :cond_2
-
-    invoke-virtual/range {p1 .. p1}, Landroid/view/KeyEvent;->getRepeatCount()I
-
-    move-result v1
-
-    if-nez v1, :cond_2
-
-    iput-boolean v4, v0, Lcom/xupertv/plus/tv/Cinema;->menuReturn:Z
-
-    iput-object v6, v0, Lcom/xupertv/plus/tv/Cinema;->nativeTab:Ljava/lang/String;
-
-    iget-boolean v1, v0, Lcom/xupertv/plus/tv/Cinema;->classic:Z
-
-    xor-int/2addr v1, v3
-
-    iput-boolean v1, v0, Lcom/xupertv/plus/tv/Cinema;->classic:Z
-
-    iput-boolean v4, v0, Lcom/xupertv/plus/tv/Cinema;->quick:Z
-
-    iget-object v1, v0, Lcom/xupertv/plus/tv/Cinema;->h:Lcom/xupertv/plus/tv/MainActivity;
-
-    const-string v2, "ff_ui"
-
-    invoke-virtual {v1, v2, v4}, Lcom/xupertv/plus/tv/MainActivity;->getSharedPreferences(Ljava/lang/String;I)Landroid/content/SharedPreferences;
-
-    move-result-object v1
-
-    invoke-interface {v1}, Landroid/content/SharedPreferences;->edit()Landroid/content/SharedPreferences$Editor;
-
-    move-result-object v1
-
-    const-string v2, "classic22"
-
-    iget-boolean v5, v0, Lcom/xupertv/plus/tv/Cinema;->classic:Z
-
-    invoke-interface {v1, v2, v5}, Landroid/content/SharedPreferences$Editor;->putBoolean(Ljava/lang/String;Z)Landroid/content/SharedPreferences$Editor;
-
-    move-result-object v1
-
-    invoke-interface {v1}, Landroid/content/SharedPreferences$Editor;->apply()V
-
-    iget-object v1, v0, Lcom/xupertv/plus/tv/Cinema;->h:Lcom/xupertv/plus/tv/MainActivity;
-
-    iget-boolean v2, v0, Lcom/xupertv/plus/tv/Cinema;->classic:Z
-
-    if-eqz v2, :cond_1
-
-    const-string v2, "Vista cl\u00e1sica"
-
-    goto :goto_1
-
-    :cond_1
-    const-string v2, "XUPER FF"
-
-    :goto_1
-    invoke-static {v1, v2, v4}, Landroid/widget/Toast;->makeText(Landroid/content/Context;Ljava/lang/CharSequence;I)Landroid/widget/Toast;
-
-    move-result-object v1
-
-    invoke-virtual {v1}, Landroid/widget/Toast;->show()V
-
-    invoke-virtual {v0, v0}, Lcom/xupertv/plus/tv/Cinema;->removeCallbacks(Ljava/lang/Runnable;)Z
-
-    invoke-virtual {v0}, Lcom/xupertv/plus/tv/Cinema;->run()V
-
-    :cond_2
-    return v3
-
     .line 258
-    :cond_3
     const/4 v5, 0x4
 
     if-ne v1, v5, :cond_4
@@ -7658,7 +7549,7 @@
     goto :goto_c
 
     :cond_f
-    const-string v1, "Sin canales disponibles. Prueba la vista cl\u00e1sica."
+    const-string v1, "Sin canales disponibles. Intenta recargar la biblioteca."
 
     :goto_c
     const v6, 0x446d8000    # 950.0f

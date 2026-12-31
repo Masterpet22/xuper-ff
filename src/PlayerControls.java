@@ -19,6 +19,7 @@ public final class PlayerControls {
     public static final int ACT_QUALITY = 3;
     public static final int ACT_VIDEO_MODE = 4;
     public static final int ACT_NEXT_EPISODE = 5;
+    public static final int ACT_RECORD = 6;
 
     public static final int QUALITY_AUTO = Integer.MAX_VALUE;
     public static final int QUALITY_720P = 720;
@@ -155,6 +156,18 @@ public final class PlayerControls {
      * Lista ordenada de acciones del HUD individual según si existe siguiente episodio.
      */
     public static int[] singleHudActions(boolean hasNextEpisode) {
+        return singleHudActions(hasNextEpisode, false);
+    }
+
+    /**
+     * Lista ordenada de acciones del HUD individual (incluyendo Grabar en TV en vivo).
+     */
+    public static int[] singleHudActions(boolean hasNextEpisode, boolean isLive) {
+        if (isLive) {
+            return new int[] {
+                ACT_PAUSE, ACT_AUDIO, ACT_SUBTITLE, ACT_QUALITY, ACT_VIDEO_MODE, ACT_RECORD
+            };
+        }
         if (hasNextEpisode) {
             return new int[] {
                 ACT_PAUSE, ACT_AUDIO, ACT_SUBTITLE, ACT_QUALITY, ACT_VIDEO_MODE, ACT_NEXT_EPISODE
@@ -179,6 +192,8 @@ public final class PlayerControls {
                 return videoModeLabel(renderMode);
             case ACT_NEXT_EPISODE:
                 return "Siguiente ep.";
+            case ACT_RECORD:
+                return "Grabar";
             default:
                 return "";
         }

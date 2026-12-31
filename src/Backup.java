@@ -73,7 +73,7 @@ public final class Backup {
 
         JSONObject ffUi = new JSONObject();
         ffUi.put("light", light);
-        ffUi.put("classic22", classic);
+        ffUi.put("classic22", false);
         root.put("ffUi", ffUi);
 
         JSONObject p = new JSONObject();
@@ -133,7 +133,9 @@ public final class Backup {
         JSONObject ffUi = root.optJSONObject("ffUi");
         if (ffUi != null) {
             if (ffUi.has("light")) { out.hasLight = true; out.light = ffUi.optBoolean("light", true); }
-            if (ffUi.has("classic22")) { out.hasClassic = true; out.classic = ffUi.optBoolean("classic22", false); }
+            // classic22 heredado se ignora de forma segura tras retirar la Vista clásica
+            out.hasClassic = false;
+            out.classic = false;
         }
 
         JSONObject prefs = root.optJSONObject("prefs");
@@ -306,7 +308,7 @@ public final class Backup {
             if (sp != null) {
                 SharedPreferences.Editor ed = sp.edit();
                 if (parsed.hasLight) { ed.putBoolean("light", parsed.light); count++; }
-                if (parsed.hasClassic) { ed.putBoolean("classic22", parsed.classic); count++; }
+                ed.putBoolean("classic22", false);
                 ed.apply();
             }
             if (!parsed.searchHistory.isEmpty()) {

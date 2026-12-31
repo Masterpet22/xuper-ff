@@ -38,7 +38,7 @@ class NativeTvController {
  native void control(String s,Object value);native String getPlaybackState();native double getPlaybackPosition();native double getPlaybackDuration();native boolean getMultiActive();native TvItem getMultiSlot0();native TvItem getMultiSlot1();native int getMultiAudioSlot();native void selectMultiAudio(int i);native void swapMultiSlots();
  native List<TvItem> recentLiveChannels();native List<TvItem> favorites(String kind);native void tuneMultiSlot(int slot,TvItem item);
  native List<TvItem> getEpisodes();native int getNextSeconds();native TvItem lastLiveChannel();native void play(TvItem t,boolean a,boolean b);native void setNotice(String s);
- native List<TvItem> history();native boolean favorite(TvItem t);native void toggleFavorite(TvItem t);
+ native List<TvItem> history();native void hide(TvItem t);native void logout();native void record(int minutes);native boolean favorite(TvItem t);native void toggleFavorite(TvItem t);
  native JSONObject rect();native void setPlayer(TvItem t);native void setPlaybackPosition(double d);native void setPlaybackDuration(double d);native void setPlaybackState(String s);native void setChrome(boolean b);
 }
 class MainActivity extends android.app.Activity {
