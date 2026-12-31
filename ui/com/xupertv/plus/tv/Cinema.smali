@@ -756,121 +756,12 @@
 .end method
 
 .method art(Ljava/lang/String;)Landroid/graphics/Bitmap;
-    .locals 5
+    .locals 1
 
-    .line 312
-    const/4 v0, 0x0
+    invoke-static {p0, p1}, Lcom/xupertv/plus/tv/PosterLoader;->get(Lcom/xupertv/plus/tv/Cinema;Ljava/lang/String;)Landroid/graphics/Bitmap;
 
-    if-eqz p1, :cond_4
+    move-result-object v0
 
-    const-string v1, "https://"
-
-    invoke-virtual {p1, v1}, Ljava/lang/String;->startsWith(Ljava/lang/String;)Z
-
-    move-result v1
-
-    if-nez v1, :cond_0
-
-    const-string v1, "http://"
-
-    invoke-virtual {p1, v1}, Ljava/lang/String;->startsWith(Ljava/lang/String;)Z
-
-    move-result v1
-
-    if-nez v1, :cond_0
-
-    goto :goto_1
-
-    .line 313
-    :cond_0
-    iget-object v1, p0, Lcom/xupertv/plus/tv/Cinema;->cache:Landroid/util/LruCache;
-
-    invoke-virtual {v1, p1}, Landroid/util/LruCache;->get(Ljava/lang/Object;)Ljava/lang/Object;
-
-    move-result-object v1
-
-    check-cast v1, Landroid/graphics/Bitmap;
-
-    if-eqz v1, :cond_1
-
-    return-object v1
-
-    .line 314
-    :cond_1
-    iget-object v1, p0, Lcom/xupertv/plus/tv/Cinema;->running:Ljava/util/Set;
-
-    invoke-interface {v1}, Ljava/util/Set;->size()I
-
-    move-result v1
-
-    const/4 v2, 0x5
-
-    if-ge v1, v2, :cond_3
-
-    iget-object v1, p0, Lcom/xupertv/plus/tv/Cinema;->running:Ljava/util/Set;
-
-    invoke-interface {v1, p1}, Ljava/util/Set;->contains(Ljava/lang/Object;)Z
-
-    move-result v1
-
-    if-nez v1, :cond_3
-
-    iget-object v1, p0, Lcom/xupertv/plus/tv/Cinema;->failed:Ljava/util/Map;
-
-    invoke-interface {v1, p1}, Ljava/util/Map;->containsKey(Ljava/lang/Object;)Z
-
-    move-result v1
-
-    if-eqz v1, :cond_2
-
-    iget-object v1, p0, Lcom/xupertv/plus/tv/Cinema;->failed:Ljava/util/Map;
-
-    invoke-interface {v1, p1}, Ljava/util/Map;->get(Ljava/lang/Object;)Ljava/lang/Object;
-
-    move-result-object v1
-
-    check-cast v1, Ljava/lang/Long;
-
-    invoke-virtual {v1}, Ljava/lang/Long;->longValue()J
-
-    move-result-wide v1
-
-    invoke-static {}, Landroid/os/SystemClock;->uptimeMillis()J
-
-    move-result-wide v3
-
-    cmp-long v1, v1, v3
-
-    if-lez v1, :cond_2
-
-    goto :goto_0
-
-    .line 315
-    :cond_2
-    iget-object v1, p0, Lcom/xupertv/plus/tv/Cinema;->running:Ljava/util/Set;
-
-    invoke-interface {v1, p1}, Ljava/util/Set;->add(Ljava/lang/Object;)Z
-
-    .line 316
-    iget-object v1, p0, Lcom/xupertv/plus/tv/Cinema;->pool:Ljava/util/concurrent/ExecutorService;
-
-    new-instance v2, Lcom/xupertv/plus/tv/Cinema$5;
-
-    invoke-direct {v2, p0, p1}, Lcom/xupertv/plus/tv/Cinema$5;-><init>(Lcom/xupertv/plus/tv/Cinema;Ljava/lang/String;)V
-
-    invoke-interface {v1, v2}, Ljava/util/concurrent/ExecutorService;->execute(Ljava/lang/Runnable;)V
-
-    .line 333
-    return-object v0
-
-    .line 314
-    :cond_3
-    :goto_0
-    return-object v0
-
-    .line 312
-    :cond_4
-    :goto_1
     return-object v0
 .end method
 
@@ -12543,6 +12434,17 @@
 
     invoke-virtual/range {v0 .. v6}, Lcom/xupertv/plus/tv/Cinema;->pic(Ljava/lang/String;FFFFZ)V
 
+    move-object/from16 v1, p1
+
+    invoke-static {v0, v1}, Lcom/xupertv/plus/tv/PosterLoader;->shouldDrawPlaceholder(Lcom/xupertv/plus/tv/Cinema;Lcom/xupertv/plus/tv/TvItem;)Z
+
+    move-result v6
+
+    if-eqz v6, :cond_ph_skip
+
+    invoke-static/range {v0 .. v5}, Lcom/xupertv/plus/tv/PosterLoader;->drawPlaceholder(Lcom/xupertv/plus/tv/Cinema;Lcom/xupertv/plus/tv/TvItem;FFFF)V
+
+    :cond_ph_skip
     move v1, v2
 
     move v12, v3

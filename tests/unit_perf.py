@@ -146,12 +146,48 @@ public class Typeface {
 """,
     "android/graphics/Bitmap.java": """
 package android.graphics;
-public class Bitmap {}
+public class Bitmap {
+    public enum Config { RGB_565, ARGB_8888 }
+    public final int width, height;
+    public final Config config;
+    public Bitmap() { this(100, 150, Config.ARGB_8888); }
+    public Bitmap(int w, int h, Config c) { this.width = w; this.height = h; this.config = c; }
+}
 """,
     "android/graphics/BitmapFactory.java": """
 package android.graphics;
 public class BitmapFactory {
+    public static class Options {
+        public boolean inJustDecodeBounds;
+        public int outWidth;
+        public int outHeight;
+        public String outMimeType;
+        public int inSampleSize = 1;
+        public Bitmap.Config inPreferredConfig;
+    }
     public static Bitmap decodeFile(String p) { return new Bitmap(); }
+    public static Bitmap decodeByteArray(byte[] data, int offset, int length, Options opts) {
+        if (data == null || length <= 0 || offset < 0 || offset + length > data.length) return null;
+        int w = 0, h = 0;
+        String mime = null;
+        if (length >= 3 && (data[offset] & 0xFF) == 0xFF && (data[offset + 1] & 0xFF) == 0xD8 && (data[offset + 2] & 0xFF) == 0xFF) {
+            w = 1200; h = 1800; mime = "image/jpeg";
+        } else if (length >= 4 && (data[offset] & 0xFF) == 0x89 && data[offset + 1] == 'P' && data[offset + 2] == 'N' && data[offset + 3] == 'G') {
+            w = 600; h = 400; mime = "image/png";
+        } else {
+            return null;
+        }
+        if (opts != null) {
+            opts.outWidth = w;
+            opts.outHeight = h;
+            opts.outMimeType = mime;
+            if (opts.inJustDecodeBounds) return null;
+            int s = Math.max(1, opts.inSampleSize);
+            Bitmap.Config cfg = opts.inPreferredConfig != null ? opts.inPreferredConfig : Bitmap.Config.ARGB_8888;
+            return new Bitmap(Math.max(1, w / s), Math.max(1, h / s), cfg);
+        }
+        return new Bitmap(w, h, Bitmap.Config.ARGB_8888);
+    }
 }
 """,
     "android/graphics/Rect.java": """
@@ -235,6 +271,7 @@ public class SystemClock {
     "android/util/Log.java": """
 package android.util;
 public class Log {
+    public static int i(String tag, String msg) { return 0; }
     public static int w(String tag, String msg, Throwable tr) { return 0; }
 }
 """,
@@ -248,15 +285,15 @@ public class LruCache<K, V> {
     public int trimCalls = 0;
     public LruCache() { this(20); }
     public LruCache(int maxSize) { this.max = Math.max(1, maxSize); }
-    public V put(K k, V v) {
+    public synchronized V put(K k, V v) {
         V prev = map.put(k, v);
         trimToSize(max);
         return prev;
     }
-    public V get(K k) { return map.get(k); }
-    public int size() { return map.size(); }
+    public synchronized V get(K k) { return map.get(k); }
+    public synchronized int size() { return map.size(); }
     public int maxSize() { return max; }
-    public void trimToSize(int maxSize) {
+    public synchronized void trimToSize(int maxSize) {
         trimCalls++;
         int cap = Math.max(0, maxSize);
         while (map.size() > cap) {
@@ -266,7 +303,7 @@ public class LruCache<K, V> {
             it.remove();
         }
     }
-    public void evictAll() { evictCalls++; map.clear(); }
+    public synchronized void evictAll() { evictCalls++; map.clear(); }
 }
 """,
     "android/content/res/Configuration.java": """
@@ -394,6 +431,7 @@ public class View {
     public View(Context c) {}
     public Context getContext() { return ctx; }
     public void invalidate() { invalidations++; }
+    public void postInvalidateOnAnimation() { invalidations++; }
     public boolean post(Runnable r) { if (r != null) r.run(); return true; }
     public int getWidth() { return 1280; }
     public int getHeight() { return 720; }
@@ -867,6 +905,7 @@ class MockCtrl extends NativeTvController {
 
 class MockCinema extends Cinema {
     List<String> drawnTexts = new ArrayList<>();
+    int boxCalls = 0;
     int prepareQueryCalls = 0;
     int gridDrawCalls = 0;
     int resultCount = 0;
@@ -882,7 +921,7 @@ class MockCinema extends Cinema {
     void tile(TvItem t, int x, int y, int w, int h, boolean focus) {}
     void text(String s, float x, float y, float size, int color, float w, boolean bold) { drawnTexts.add(s); }
     void button(String s, int l, int top, int w, boolean f) { drawnTexts.add(s); }
-    void box(float l, float y, float w, float h, int col, float radius) {}
+    void box(float l, float y, float w, float h, int col, float radius) { boxCalls++; }
     void fade(float x, float y, float w, float h, int a, int b, boolean vertical) {}
     void pic(String url, float x, float y, float w, float h, boolean fit) {}
     void plot(String s, int x, int y, int width) {}
@@ -2041,6 +2080,298 @@ public class SuiteTv {
         }
     }
 
+    @SuppressWarnings("unchecked")
+    static void testPosterLoader() throws Exception {
+        PosterLoader.resetForTests();
+        android.os.SystemClock.now = 100_000L;
+
+        // 1. Normalización de URLs (incluyendo ruta rápida sin nueva asignación)
+        String cleanHttps = "https://cdn.example.com/posters/movie1.jpg";
+        String cleanHttp = "http://cdn.example.com/posters/movie2.png";
+        assert PosterLoader.normalizeUrl(cleanHttps) == cleanHttps;
+        assert PosterLoader.normalizeUrl(cleanHttp) == cleanHttp;
+        assert "https://cdn.example.com/my%20poster.jpg".equals(
+            PosterLoader.normalizeUrl("  https://cdn.example.com/my poster.jpg  ")
+        );
+        assert "https://cdn.example.com/rel.webp".equals(PosterLoader.normalizeUrl("//cdn.example.com/rel.webp"));
+        assert "https://image.tmdb.org/t/p/w500/abc123.jpg".equals(PosterLoader.normalizeUrl("/abc123.jpg"));
+        assert "https://image.tmdb.org/t/p/w780/xyz.jpg".equals(PosterLoader.normalizeUrl("/t/p/w780/xyz.jpg"));
+        assert "https://CDN.EXAMPLE.COM/up.jpg".equals(PosterLoader.normalizeUrl("HTTPS://CDN.EXAMPLE.COM/up.jpg"));
+        assert PosterLoader.normalizeUrl(null) == null;
+        assert PosterLoader.normalizeUrl("") == null;
+        assert PosterLoader.normalizeUrl("   ") == null;
+        assert PosterLoader.normalizeUrl("/") == null;
+        assert PosterLoader.normalizeUrl("ftp://cdn.example.com/a.jpg") == null;
+        assert PosterLoader.normalizeUrl("https://") == null;
+
+        // 2. Muestreo y formato de decodificación (RGB_565 JPEG vs ARGB_8888 PNG)
+        final byte[] fakeJpeg = new byte[]{(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xE0, 0, 16, 'J', 'F', 'I', 'F', 0, 1};
+        final byte[] fakePng = new byte[]{(byte) 0x89, 'P', 'N', 'G', 13, 10, 26, 10, 0, 0, 0, 13};
+        assert PosterLoader.preferredConfig(fakeJpeg, "image/jpeg") == Bitmap.Config.RGB_565;
+        assert PosterLoader.preferredConfig(fakePng, "image/png") == Bitmap.Config.ARGB_8888;
+        assert PosterLoader.computeSampleSize(1200, 1800, true) == 8;
+        assert PosterLoader.computeSampleSize(1200, 1800, false) == 4;
+        assert PosterLoader.computeSampleSize(1600, 900, true) == 2;
+        assert PosterLoader.computeSampleSize(1600, 900, false) == 2;
+
+        // 3. Servidor HTTP local: 302 -> 200, User-Agent, caché disco, backoff 500, 404 y límite > 5 MB
+        final File cacheDir = Files.createTempDirectory("poster_loader_test").toFile();
+        final AtomicInteger okHits = new AtomicInteger();
+        final AtomicInteger pngHits = new AtomicInteger();
+        final AtomicInteger err500Hits = new AtomicInteger();
+        final AtomicInteger err404Hits = new AtomicInteger();
+        final String[] lastUa = new String[1];
+
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/redir", new HttpHandler() {
+            @Override public void handle(HttpExchange ex) throws IOException {
+                ex.getResponseHeaders().add("Location", "/final/poster.jpg");
+                ex.sendResponseHeaders(302, -1);
+                ex.close();
+            }
+        });
+        server.createContext("/final/poster.jpg", new HttpHandler() {
+            @Override public void handle(HttpExchange ex) throws IOException {
+                okHits.incrementAndGet();
+                lastUa[0] = ex.getRequestHeaders().getFirst("User-Agent");
+                ex.getResponseHeaders().add("Content-Type", "image/jpeg");
+                ex.sendResponseHeaders(200, fakeJpeg.length);
+                try (OutputStream os = ex.getResponseBody()) { os.write(fakeJpeg); }
+            }
+        });
+        server.createContext("/logo.png", new HttpHandler() {
+            @Override public void handle(HttpExchange ex) throws IOException {
+                pngHits.incrementAndGet();
+                ex.getResponseHeaders().add("Content-Type", "image/png");
+                ex.sendResponseHeaders(200, fakePng.length);
+                try (OutputStream os = ex.getResponseBody()) { os.write(fakePng); }
+            }
+        });
+        server.createContext("/err500", new HttpHandler() {
+            @Override public void handle(HttpExchange ex) throws IOException {
+                err500Hits.incrementAndGet();
+                ex.sendResponseHeaders(500, -1);
+                ex.close();
+            }
+        });
+        server.createContext("/missing404", new HttpHandler() {
+            @Override public void handle(HttpExchange ex) throws IOException {
+                err404Hits.incrementAndGet();
+                ex.sendResponseHeaders(404, -1);
+                ex.close();
+            }
+        });
+        server.createContext("/huge-stream", new HttpHandler() {
+            @Override public void handle(HttpExchange ex) throws IOException {
+                ex.sendResponseHeaders(200, 0);
+                byte[] chunk = new byte[65536];
+                try (OutputStream os = ex.getResponseBody()) {
+                    for (int i = 0; i < 84; i++) {
+                        os.write(chunk);
+                    }
+                } catch (IOException ignored) {
+                }
+            }
+        });
+        server.createContext("/public/images/live-1", new HttpHandler() {
+            @Override public void handle(HttpExchange ex) throws IOException {
+                ex.getResponseHeaders().add("Content-Type", "image/jpeg");
+                ex.sendResponseHeaders(200, fakeJpeg.length);
+                try (OutputStream os = ex.getResponseBody()) { os.write(fakeJpeg); }
+            }
+        });
+        server.createContext("/public/images/recovered-trend", new HttpHandler() {
+            @Override public void handle(HttpExchange ex) throws IOException {
+                ex.getResponseHeaders().add("Content-Type", "image/png");
+                ex.sendResponseHeaders(200, fakePng.length);
+                try (OutputStream os = ex.getResponseBody()) { os.write(fakePng); }
+            }
+        });
+        server.start();
+        try {
+            final String base = "http://127.0.0.1:" + server.getAddress().getPort();
+            final android.content.Context ctx = new android.content.Context() {
+                @Override public File getCacheDir() { return cacheDir; }
+            };
+            MockCtrl ctrl = new MockCtrl();
+            MockCinema v = new MockCinema(ctrl) {
+                @Override public android.content.Context getContext() { return ctx; }
+            };
+
+            // 3.0. Recuperación automática de espejos /public/images/ para hosts CDN rotados (NXDOMAIN)
+            assert "/public/images/abc".equals(PosterLoader.extractPublicImagesPath("https://dead.invalid/public/images/abc"));
+            assert PosterLoader.extractPublicImagesPath("https://dead.invalid/other/abc.jpg") == null;
+            assert "https://dead.invalid".equals(PosterLoader.extractOrigin("https://dead.invalid/public/images/abc"));
+
+            // Simular host muerto en caché de fallos antes de conocer el espejo vivo
+            String deadTrendUrl = "https://rotated-dead.invalid/public/images/recovered-trend";
+            PosterLoader.markDeadOrigin("https://rotated-dead.invalid", android.os.SystemClock.now);
+            PosterLoader.recordFailure(deadTrendUrl, false, android.os.SystemClock.now);
+            assert PosterLoader.isUnavailable(deadTrendUrl);
+
+            // Al cargar un /public/images/ exitoso desde el host vivo, se aprende el espejo, se persiste y limpia fallos del host muerto
+            String livePubUrl = base + "/public/images/live-1";
+            PosterLoader.loadInBackground(v, cacheDir, livePubUrl, false);
+            assert v.cache.get(livePubUrl) != null;
+            assert PosterLoader.getLiveOriginsForTests().contains(base);
+            assert new File(PosterLoader.posterDir(cacheDir), PosterLoader.ORIGIN_CACHE_FILE).isFile();
+            assert !PosterLoader.isUnavailable(deadTrendUrl);
+
+            // Ahora la URL del host muerto se recupera automáticamente usando el espejo vivo y se guarda bajo la URL original
+            PosterLoader.loadInBackground(v, cacheDir, deadTrendUrl, false);
+            Bitmap recoveredBmp = (Bitmap) v.cache.get(deadTrendUrl);
+            assert recoveredBmp != null && recoveredBmp.config == Bitmap.Config.ARGB_8888;
+            assert PosterLoader.diskFile(cacheDir, deadTrendUrl).isFile();
+
+            // 3a. Redirección 302 -> 200 con User-Agent y escritura atómica en cacheDir/posters/
+            String redirUrl = base + "/redir";
+            assert PosterLoader.get(v, redirUrl) == null;
+            long deadline = System.currentTimeMillis() + 3000L;
+            while (v.cache.get(redirUrl) == null && System.currentTimeMillis() < deadline) Thread.sleep(15L);
+            Bitmap bmpJpg = (Bitmap) v.cache.get(redirUrl);
+            assert bmpJpg != null && bmpJpg.config == Bitmap.Config.RGB_565;
+            assert PosterLoader.USER_AGENT.equals(lastUa[0]);
+            assert okHits.get() == 1;
+            File diskImg = PosterLoader.diskFile(cacheDir, redirUrl);
+            assert diskImg != null && diskImg.isFile() && diskImg.length() == fakeJpeg.length;
+            assert PosterLoader.get(v, redirUrl) == bmpJpg;
+
+            // 3b. PNG decodificado en ARGB_8888
+            String pngUrl = base + "/logo.png";
+            assert PosterLoader.get(v, pngUrl) == null;
+            deadline = System.currentTimeMillis() + 3000L;
+            while (v.cache.get(pngUrl) == null && System.currentTimeMillis() < deadline) Thread.sleep(15L);
+            Bitmap bmpPng = (Bitmap) v.cache.get(pngUrl);
+            assert bmpPng != null && bmpPng.config == Bitmap.Config.ARGB_8888 && pngHits.get() == 1;
+
+            // 3c. Recuperación directa desde disco tras vaciar Cinema.cache (sin segunda petición HTTP)
+            v.cache.evictAll();
+            assert v.cache.size() == 0;
+            assert PosterLoader.get(v, redirUrl) == null;
+            deadline = System.currentTimeMillis() + 3000L;
+            while (v.cache.get(redirUrl) == null && System.currentTimeMillis() < deadline) Thread.sleep(15L);
+            assert v.cache.get(redirUrl) != null && okHits.get() == 1;
+
+            // 3d. Backoff progresivo ante HTTP 500: 8s -> 25s -> 90s -> 90s
+            String url500 = base + "/err500";
+            android.os.SystemClock.now = 200_000L;
+            PosterLoader.loadInBackground(v, cacheDir, url500, false);
+            PosterLoader.FailState st1 = PosterLoader.getFailureState(url500);
+            assert st1 != null && st1.attempts == 1 && !st1.permanent && st1.retryAt == 208_000L;
+            assert PosterLoader.isUnavailable(url500);
+            android.os.SystemClock.now = 207_999L;
+            assert PosterLoader.isUnavailable(url500);
+            android.os.SystemClock.now = 208_000L;
+            assert !PosterLoader.isUnavailable(url500);
+
+            PosterLoader.loadInBackground(v, cacheDir, url500, false);
+            PosterLoader.FailState st2 = PosterLoader.getFailureState(url500);
+            assert st2 != null && st2.attempts == 2 && st2.retryAt == 233_000L;
+
+            android.os.SystemClock.now = 233_000L;
+            PosterLoader.loadInBackground(v, cacheDir, url500, false);
+            PosterLoader.FailState st3 = PosterLoader.getFailureState(url500);
+            assert st3 != null && st3.attempts == 3 && st3.retryAt == 323_000L;
+
+            android.os.SystemClock.now = 323_000L;
+            PosterLoader.loadInBackground(v, cacheDir, url500, false);
+            PosterLoader.FailState st4 = PosterLoader.getFailureState(url500);
+            assert st4 != null && st4.attempts == 4 && st4.retryAt == 413_000L;
+            assert err500Hits.get() == 4;
+
+            // 3e. Bloqueo largo (180s) ante HTTP 404 y activación de isUnavailable / shouldDrawPlaceholder
+            String url404 = base + "/missing404";
+            android.os.SystemClock.now = 500_000L;
+            PosterLoader.loadInBackground(v, cacheDir, url404, false);
+            PosterLoader.FailState st404 = PosterLoader.getFailureState(url404);
+            assert st404 != null && st404.permanent && st404.retryAt == 680_000L;
+            assert PosterLoader.isUnavailable(url404);
+            assert err404Hits.get() == 1;
+            // Durante el bloqueo, get() no vuelve a pedir a red
+            assert PosterLoader.get(v, url404) == null;
+            assert err404Hits.get() == 1;
+
+            MockItem item404 = new MockItem("movie", "Proyecto Fin del mundo", "pf-404");
+            item404.poster = url404;
+            assert PosterLoader.shouldDrawPlaceholder(v, item404);
+
+            MockItem itemLoaded = new MockItem("movie", "Con Poster", "ok-1");
+            itemLoaded.poster = redirUrl;
+            assert !PosterLoader.shouldDrawPlaceholder(v, itemLoaded);
+
+            // 3f. Rechazo de respuestas > 5 MB
+            PosterLoader.FetchResult huge = PosterLoader.fetchNetwork(base + "/huge-stream");
+            assert huge.status == PosterLoader.STATUS_INVALID && huge.bytes == null;
+
+            // 4. Poda LRU en caché de disco por límite de archivos y tamaño
+            File pruneRoot = Files.createTempDirectory("poster_prune_test").toFile();
+            try {
+                File pDir = PosterLoader.posterDir(pruneRoot);
+                pDir.mkdirs();
+                byte[] block = new byte[1000];
+                long baseTime = System.currentTimeMillis() - 120_000L;
+                File[] imgs = new File[5];
+                for (int i = 0; i < 5; i++) {
+                    imgs[i] = new File(pDir, "img_" + i + ".img");
+                    try (FileOutputStream fos = new FileOutputStream(imgs[i])) { fos.write(block); }
+                    imgs[i].setLastModified(baseTime + i * 5000L);
+                }
+                File staleTmp = new File(pDir, "orphan.tmp");
+                staleTmp.createNewFile();
+                staleTmp.setLastModified(baseTime);
+
+                // Poda por cantidad (máx 3 archivos) -> elimina img_0, img_1 y orphan.tmp
+                int delCount = PosterLoader.pruneDiskCache(pruneRoot, 3, 10_000L);
+                assert delCount == 2;
+                assert !imgs[0].exists() && !imgs[1].exists() && !staleTmp.exists();
+                assert imgs[2].exists() && imgs[3].exists() && imgs[4].exists();
+
+                // Poda por tamaño (máx 2000 bytes) -> elimina img_2 y conserva img_3, img_4
+                int delBytes = PosterLoader.pruneDiskCache(pruneRoot, 10, 2000L);
+                assert delBytes == 1;
+                assert !imgs[2].exists() && imgs[3].exists() && imgs[4].exists();
+            } finally {
+                File pDir = PosterLoader.posterDir(pruneRoot);
+                if (pDir != null && pDir.isDirectory()) {
+                    for (File f : pDir.listFiles()) f.delete();
+                    pDir.delete();
+                }
+                pruneRoot.delete();
+            }
+
+            // 5. Iniciales y drawPlaceholder limpio (v.box + v.text)
+            assert "PF".equals(PosterLoader.initials("Proyecto Fin del mundo"));
+            assert "MS".equals(PosterLoader.initials("Mi Serie"));
+            assert "AV".equals(PosterLoader.initials("Avatar"));
+            assert "QM".equals(PosterLoader.initials("\u00bfQui\u00e9n mat\u00f3?"));
+            assert "X".equals(PosterLoader.initials("X"));
+            assert "TV".equals(PosterLoader.initials(""));
+            assert "TV".equals(PosterLoader.initials(null));
+            assert "TV".equals(PosterLoader.initials("..."));
+            assert PosterLoader.isUnavailable("");
+            assert PosterLoader.isUnavailable(null);
+
+            MockItem emptyItem = new MockItem("movie", "Proyecto Fin del mundo", "pf-empty");
+            emptyItem.poster = "";
+            assert PosterLoader.shouldDrawPlaceholder(v, emptyItem);
+            v.drawnTexts.clear();
+            int boxesBefore = v.boxCalls;
+            PosterLoader.drawPlaceholder(v, emptyItem, 20f, 30f, 160f, 240f);
+            assert v.boxCalls >= boxesBefore + 3;
+            assert v.drawnTexts.contains("PF");
+        } finally {
+            server.stop(0);
+            File pDir = PosterLoader.posterDir(cacheDir);
+            if (pDir != null && pDir.isDirectory()) {
+                for (File f : pDir.listFiles()) f.delete();
+                pDir.delete();
+            }
+            cacheDir.delete();
+            PosterLoader.resetForTests();
+            android.os.SystemClock.now = 10_000L;
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         rd.SuiteFeeds.run();
         testTimeline();
@@ -2048,10 +2379,11 @@ public class SuiteTv {
         testPlayerFix();
         testPlayerControls();
         testMemoryGuard();
+        testPosterLoader();
         testPanels();
         testGuide();
         testFilmStrip();
-        System.out.println("Pruebas de rendimiento (Panels, Feeds, Guide, FilmStrip, Timeline, FastTV, PlayerFix, PlayerControls, MemoryGuard): OK");
+        System.out.println("Pruebas de rendimiento (Panels, Feeds, Guide, FilmStrip, Timeline, FastTV, PlayerFix, PlayerControls, MemoryGuard, PosterLoader): OK");
     }
 }
 """
@@ -2117,6 +2449,29 @@ def verify_bytecode(out_dir: Path) -> None:
         ["javap", "-s", "-p", str(out_dir / "rd/Data.class")]
     ).decode("latin-1")
     assert "public static java.lang.String[][] list();" in javap_data
+
+    # Confirmar que drawPlaceholder y shouldDrawPlaceholder no asignan objetos en onDraw
+    javap_poster = subprocess.check_output(
+        ["javap", "-c", "-p", str(out_dir / "com/xupertv/plus/tv/PosterLoader.class")]
+    ).decode("latin-1").replace("\r\n", "\n")
+    for mname in (
+        "public static void drawPlaceholder(com.xupertv.plus.tv.Cinema, com.xupertv.plus.tv.TvItem, float, float, float, float);",
+        "public static boolean shouldDrawPlaceholder(com.xupertv.plus.tv.Cinema, com.xupertv.plus.tv.TvItem);",
+        "private static boolean isCleanHttpUrl(java.lang.String, int);",
+    ):
+        start_idx = javap_poster.index(mname)
+        end_idx = javap_poster.find("\n\n", start_idx)
+        body = javap_poster[start_idx:] if end_idx < 0 else javap_poster[start_idx:end_idx]
+        for line in body.splitlines():
+            assert " new " not in line, f"Asignación innecesaria en PosterLoader.{mname}: {line}"
+
+    # Confirmar delegación a PosterLoader y retirada de Cinema$5 en Cinema.smali
+    assert "Lcom/xupertv/plus/tv/PosterLoader;->get(" in cinema_code, "Cinema.art debe delegar en PosterLoader.get"
+    assert "Lcom/xupertv/plus/tv/PosterLoader;->shouldDrawPlaceholder(" in cinema_code, "Cinema.tile debe consultar PosterLoader.shouldDrawPlaceholder"
+    assert "Lcom/xupertv/plus/tv/PosterLoader;->drawPlaceholder(" in cinema_code, "Cinema.tile debe invocar PosterLoader.drawPlaceholder"
+    assert "Cinema$5" not in cinema_code, "Cinema.smali aún referencia Cinema$5"
+    assert not (ROOT / "ui" / "com" / "xupertv" / "plus" / "tv" / "Cinema$5.smali").exists()
+    assert not (ROOT / "ui" / "com" / "xupertv" / "plus" / "tv" / "Cinema$5$1.smali").exists()
 
     # Confirmar eliminación de Vista clásica en Cinema.smali
     assert "Vista cl\\u00e1sica" not in cinema_code, "Cinema.smali aún contiene el toast de Vista clásica"
@@ -2278,7 +2633,7 @@ def main() -> None:
         verify_bytecode(out_real)
 
         # 2. Compilar y ejecutar la suite de comportamiento con stubs no nativos
-        for name in ("Panels.java", "SearchHistory.java", "Backup.java", "Timeline.java", "FastTV.java", "PlayerFix.java", "PlayerControls.java", "MemoryGuard.java", "Guide.java", "FilmStrip.java", "FFmpegSession.java", "FFmpegKitConfig.java", "FFmpegKit.java", "MediaPlayer.java", "Media.java", "LibVLC.java"):
+        for name in ("Panels.java", "SearchHistory.java", "Backup.java", "Timeline.java", "FastTV.java", "PlayerFix.java", "PlayerControls.java", "MemoryGuard.java", "PosterLoader.java", "Guide.java", "FilmStrip.java", "FFmpegSession.java", "FFmpegKitConfig.java", "FFmpegKit.java", "MediaPlayer.java", "Media.java", "LibVLC.java"):
             shutil.copy(SRC / name, test_src / name)
         shutil.copy(SRC / "Feeds.java", test_src / "Feeds.java")
 

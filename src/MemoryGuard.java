@@ -101,6 +101,7 @@ public final class MemoryGuard {
             FilmStrip.clearCache();
             if (isCriticalLevel(level)) {
                 cleanupOrphansAsync(cacheDir);
+                PosterLoader.pruneDiskCacheAsync(cacheDir);
             }
         }
         return action;
@@ -110,6 +111,7 @@ public final class MemoryGuard {
         evictCinemaAll(view);
         FilmStrip.clearCache();
         cleanupOrphansAsync(cacheDir);
+        PosterLoader.pruneDiskCacheAsync(cacheDir);
         return ACTION_EVICT_ALL;
     }
 
