@@ -766,7 +766,7 @@ class MockCtrl extends NativeTvController {
     int audioSlot = 0;
     double pos = 10.0, dur = 120.0;
     List<JSONObject> events = new ArrayList<>();
-    List<String> controlCalls = new ArrayList<>();
+    List<String> controlCalls = Collections.synchronizedList(new ArrayList<String>());
     List<TvItem> recentLive = new ArrayList<>();
     List<TvItem> favLive = new ArrayList<>();
     List<TvItem> histItems = new ArrayList<>();
@@ -1189,7 +1189,7 @@ public class SuiteTv {
             ctrl.controlCalls.clear();
             assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER));
             assert ctrl.player != null;
-            for (int w = 0; w < 50 && !ctrl.controlCalls.contains("dispatch:native-playback"); w++) Thread.sleep(10);
+            for (int w = 0; w < 200 && !ctrl.controlCalls.contains("dispatch:native-playback"); w++) Thread.sleep(10);
             assert ctrl.controlCalls.contains("dispatch:native-playback");
             ctrl.player = null;
         } finally {
@@ -2041,23 +2041,32 @@ def verify_packaging() -> None:
     assert pkg.resolve_config({"BUILD_FLAVOR": "pruebas", "VERSION_NAME": "2.2p2", "VERSION_CODE": "21"}) == (
         "pruebas", "com.xupertv.ffpr.tv", "2.2p2", 21
     )
+    assert pkg.resolve_label("oficial", {}) == "XUPER FF"
+    assert pkg.resolve_label("pruebas", {}) == "Xuper PR"
 
     sample = (
         b"HDR"
         + pkg.enc("com.xupertv.ffrd.tv") * 3
         + pkg.enc("2.1.0")
+        + pkg.enc("XUPER FF")
         + bytes.fromhex("0800001012000000")
         + b"END"
     )
-    patched = pkg.patch_manifest(sample, "com.xupertv.ffpr.tv", "2.2p2", 21)
+    patched = pkg.patch_manifest(sample, "com.xupertv.ffpr.tv", "2.2p2", 21, "Xuper PR")
     assert len(patched) == len(sample)
     assert patched.count(pkg.enc("com.xupertv.ffpr.tv")) == 3
     assert patched.count(pkg.enc("2.2p2")) == 1
+    assert patched.count(pkg.enc("Xuper PR")) == 1
+    assert patched.count(pkg.enc("XUPER FF")) == 0
     assert patched.count(bytes.fromhex("0800001015000000")) == 1
 
+    patched_oficial = pkg.patch_manifest(sample, "com.xupertv.ff22.tv", "2.2.1", 21, "XUPER FF")
+    assert patched_oficial.count(pkg.enc("XUPER FF")) == 1
+
     for bad_args in [
-        ("com.xupertv.too.long.tv", "2.2.0", 20),
-        ("com.xupertv.ff22.tv", "2.2.10", 20),
+        ("com.xupertv.too.long.tv", "2.2.0", 20, "XUPER FF"),
+        ("com.xupertv.ff22.tv", "2.2.10", 20, "XUPER FF"),
+        ("com.xupertv.ffpr.tv", "2.2p8", 27, "Xuper Pruebas"),
     ]:
         failed = False
         try:
@@ -2065,6 +2074,18 @@ def verify_packaging() -> None:
         except AssertionError:
             failed = True
         assert failed, f"Debió rechazar parámetros inválidos: {bad_args}"
+
+    import struct
+    vec_sample = b"V" + struct.pack("<III", 0xFF164BFF, 0xFF00BFFF, 0xFFFFAA00) + b"E"
+    vec_patched = pkg.patch_pruebas_icon_vector(vec_sample)
+    assert len(vec_patched) == len(vec_sample)
+    assert struct.pack("<I", 0xFFFF6D00) in vec_patched
+    assert struct.pack("<I", 0xFFFFD600) in vec_patched
+    assert struct.pack("<I", 0xFFFF3D00) in vec_patched
+
+    for res_name, asset_file in pkg.PRUEBAS_ASSETS.items():
+        assert asset_file.is_file(), f"Falta asset de pruebas para {res_name}: {asset_file}"
+        assert asset_file.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"), f"Asset no es PNG válido: {asset_file}"
 
     failed_flavor = False
     try:

@@ -19,6 +19,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ThreadFactory;
 
 public final class FilmStrip {
     static final int QUANT_STEP = 5;
@@ -28,8 +29,19 @@ public final class FilmStrip {
     static final int MAX_BLOCKED_URLS = 10;
     static final long ORPHAN_AGE_MS = 30000L;
 
-    static final ExecutorService worker = Executors.newSingleThreadExecutor();
-    static final ExecutorService cancel = Executors.newSingleThreadExecutor();
+    static final ExecutorService worker = newDaemonExecutor("FF-FilmStrip-Worker");
+    static final ExecutorService cancel = newDaemonExecutor("FF-FilmStrip-Cancel");
+
+    private static ExecutorService newDaemonExecutor(final String name) {
+        return Executors.newSingleThreadExecutor(new ThreadFactory() {
+            @Override
+            public Thread newThread(Runnable r) {
+                Thread t = new Thread(r, name);
+                t.setDaemon(true);
+                return t;
+            }
+        });
+    }
     static final Handler ui = new Handler(Looper.getMainLooper());
 
     static FilmStrip active;

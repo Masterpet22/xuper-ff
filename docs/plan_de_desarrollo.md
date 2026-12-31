@@ -1,52 +1,61 @@
-# Plan de desarrollo — Recomendación 4: Actualización del canal oficial en Fire TV (`com.xupertv.ff22.tv`)
+# Plan de desarrollo — Paridad total en la interfaz moderna y eliminación de la Vista clásica
 
-**Objetivo:** ejecutar la Recomendación 4 de [`mejoras_propuestas.md`](mejoras_propuestas.md) para promover todas las mejoras validadas en `pruebas` (rendimiento, mando y zapping, auditoría RD + EPG, sincronización de catálogo en sitio y gestión inteligente de memoria) al canal **`oficial`** (`com.xupertv.ff22.tv`, `2.2.1`, `versionCode 21`), coexistiendo en paralelo con `com.xupertv.ffpr.tv` y quedando listo para futuras actualizaciones sin desinstalar, respetando [`reglas_de_desarrollo.md`](reglas_de_desarrollo.md) y [`reglas_de_compilación.md`](reglas_de_compilación.md).
+**Objetivo:** portar a la interfaz moderna (`Cinema` + [`Panels.java`](../src/Panels.java) + [`PlayerControls.java`](../src/PlayerControls.java)) las **3 funciones** que aún existían únicamente en la vista clásica (*Grabar en TV en vivo*, *Quitar de «Continuar viendo»* y *Cerrar sesión*) y, una vez alcanzada paridad funcional completa, **eliminar el modo «Vista clásica»** (`classic` / `classic22` y su atajo con el botón `Menú`), conservando intacta la vista base `v.base` para el reproductor de video, tráilers, inicio de sesión y diálogos modales nativos.
 
-**Rama de compilación oficial:** `main` (tras integrar `memoria_inteligente`).
-**Canal objetivo:** `oficial` (`com.xupertv.ff22.tv`, `VERSION_NAME=2.2.1`, `VERSION_CODE=21`).
-
----
-
-## Fase 1 — Integración en `main` y validación final con mando físico (`pruebas` `2.2p7`)
-
-- [ ] **1.1. Cerrar `memoria_inteligente` e integrar en `main`**
-  - Hacer commit y push de todos los cambios de la Recomendación 3 en `memoria_inteligente`.
-  - Fusionar `memoria_inteligente` en `main` (regla obligatoria: las compilaciones oficiales salen exclusivamente desde `main`) y verificar `git status` limpio y `origin/main` sincronizado.
-  - Ejecutar la batería completa offline sobre `main`: `scripts/check_rd_streams.py`, `tests/unit_perf.py`, `tests/navigation.py` y `tests/check.py`.
-- [ ] **1.2. Validación rápida con mando físico en Fire TV (`com.xupertv.ffpr.tv` v`2.2p7`)**
-  - Confirmar con el usuario en el Fire TV las 3 funciones no emulables por ADB:
-    1. Dictado por voz en Búsqueda.
-    2. Multivista (dos canales simultáneos + selección de audio con `Menú`).
-    3. Exportar / Importar respaldo de datos en Ajustes.
+**Canal de validación:** `pruebas` (`com.xupertv.ffpr.tv` — **`Xuper PR`**, `VERSION_NAME=2.3p1`, `VERSION_CODE=29`).
+**Reglas aplicables:** [`reglas_de_desarrollo.md`](reglas_de_desarrollo.md) y [`reglas_de_compilación.md`](reglas_de_compilación.md).
 
 ---
 
-## Fase 2 — Preparación y custodia del keystore oficial persistente (`keystore-oficial.jks`)
+## Fase 1 — Exponer APIs nativas y portar las 3 funciones faltantes a la interfaz moderna (`src/`)
 
-- [ ] **2.1. Crear o verificar el keystore oficial fuera del repositorio**
-  - Estado verificado en `C:\Users\Erick\.keys\xuper-ff\`: actualmente solo existe `keystore-pruebas.jks` y en el Fire TV (`10.0.0.56:5555`) todavía no está instalado `com.xupertv.ff22.tv`.
-  - Si no existe un `keystore-oficial.jks` previo, generar `C:\Users\Erick\.keys\xuper-ff\keystore-oficial.jks` (RSA 2048 bits, validez 10,000 días, alias `oficial`) y `C:\Users\Erick\.keys\xuper-ff\oficial.pass` fuera del repositorio con permisos restringidos.
-  - Confirmar que el certificado oficial sea distinto al de `keystore-pruebas.jks` y mostrar al usuario su huella SHA-256 para respaldo seguro (necesario para que todas las futuras versiones oficiales actualicen en sitio con `adb install -r`).
-
----
-
-## Fase 3 — Compilación, firma y verificación del APK oficial (`2.2.1`, `versionCode 21`)
-
-- [ ] **3.1. Compilar y firmar `Xuper-FF-2.2.1-FireTV-oficial.apk` desde `main`**
-  - Ejecutar `build.sh` con `BUILD_FLAVOR=oficial`, `VERSION_NAME=2.2.1`, `VERSION_CODE=21`, `KEYSTORE=C:/Users/Erick/.keys/xuper-ff/keystore-oficial.jks` y `PASSWORD_FILE=C:/Users/Erick/.keys/xuper-ff/oficial.pass`.
-- [ ] **3.2. Verificación exhaustiva del artefacto final**
-  - Confirmar `apksigner verify --verbose` (v2/v3, 1 firmante oficial, huella distinta a `pruebas`).
-  - Confirmar `zipalign -c 4`, `aapt2 dump badging` (`package: name='com.xupertv.ff22.tv' versionCode='21' versionName='2.2.1'`), `assets/rd.json` (`169` canales con *CDN HD*, *Color Vision* y *Telemicro HD*) y SHA-256 del APK.
+- [ ] **1.1. Declarar los métodos nativos ya existentes en `src/Api.java`**
+  - Añadir en `NativeTvController` (stub de compilación):
+    - `native void hide(TvItem t);` (quitar un título de «Continuar viendo»).
+    - `native void logout();` (cerrar sesión de la cuenta activa).
+    - `native void record(int minutes);` (respaldo directo si hiciera falta junto con `setModal("record")`).
+- [ ] **1.2. Portar «Grabar» en TV en vivo (`src/PlayerControls.java` y `src/Panels.java`)**
+  - Añadir la acción **`Grabar`** (`ACT_RECORD`) al menú rápido del reproductor cuando se reproduce TV en vivo en pantalla individual (`PlayerControls.isLiveItem(player)`), abriendo el modal nativo `c.setModal("record")` (y añadir etiqueta `"Grabación"` en `Panels.dialog(v)` para `sheet.equals("record")`).
+- [ ] **1.3. Portar «Quitar de Continuar viendo» (`src/Panels.java`)**
+  - Añadir la opción **`Quitar de Continuar viendo`** dentro del panel de opciones de detalle (`Panels.details`, accesible desde la ficha del título) cuando el elemento esté en `c.history()` (o mostrarla en las acciones de detalle/historial), invocando `c.hide(item)` con confirmación visual limpia y recarga de estado.
+- [ ] **1.4. Portar «Cerrar sesión» en Ajustes (`src/Panels.java`)**
+  - Añadir **`Cerrar sesión`** en el menú de **Ajustes** con submenú de confirmación de 2 pasos (*Cancelar* / *Cerrar sesión*) para evitar cierres accidentales con el mando, invocando `c.logout()`.
 
 ---
 
-## Fase 4 — Instalación en paralelo en Fire TV (`10.0.0.56:5555`), smoke test y cierre documental
+## Fase 2 — Eliminación del modo «Vista clásica» (`ui/com/xupertv/plus/tv/Cinema.smali`, `src/Panels.java`, `src/Backup.java`)
 
-- [ ] **4.1. Instalar `com.xupertv.ff22.tv` en paralelo con `com.xupertv.ffpr.tv`**
-  - Instalar `build/Xuper-FF-2.2.1-FireTV-oficial.apk` vía `adb install -r` sin tocar ni desinstalar `com.xupertv.ffpr.tv`.
-  - Confirmar con `adb shell pm list packages | grep xuper` que ambos paquetes (`com.xupertv.ff22.tv` y `com.xupertv.ffpr.tv`) coexisten instalados simultáneamente.
-- [ ] **4.2. Smoke test en Fire TV sobre el canal oficial (`com.xupertv.ff22.tv`)**
-  - Iniciar `com.xupertv.ff22.tv`, verificar arranque sin crashes y confirmar `versionCode=21` / `versionName=2.2.1`.
-  - Verificar ausencia de errores fatales, `OutOfMemoryError` o fallos de `MediaCodec`/`Surface` en Logcat, limpiar temporales (`/data/local/tmp/scr.png`) y detener con `am force-stop com.xupertv.ff22.tv`.
-- [ ] **4.3. Cierre documental**
-  - Actualizar el registro de versiones en `docs/reglas_de_compilación.md` (`oficial`: `2.2.1` / `versionCode 21`) y marcar la Recomendación 4 como completada en `docs/mejoras_propuestas.md`.
+- [ ] **2.1. Retirar el cambio y la persistencia de Vista clásica en `Cinema.smali`**
+  - Forzar `Cinema.classic = false` al iniciar (ignorando cualquier valor previo `classic22=true` guardado en `SharedPreferences` `ff_ui`, para que usuarios que tuvieran activada la clásica pasen automáticamente a la moderna tras actualizar).
+  - Retirar el conmutador de `KEYCODE_MENU` que alternaba `classic` y mostraba el toast `"Vista clásica"` / `"XUPER FF"`, y actualizar el texto de estado vacío `"Sin canales disponibles. Prueba la vista clásica."` por un mensaje acorde a la interfaz moderna.
+  - Verificar que `fallback()` / `v.paused` sigan delegando correctamente a `v.base` **exclusivamente** para splash, login, reproductor de video, tráilers y diálogos modales nativos (sin reactivar nunca el modo clásico).
+- [ ] **2.2. Limpiar referencias a `classic` en `src/Panels.java` y compatibilidad en `src/Backup.java`**
+  - Simplificar las comprobaciones de `v.classic` en `Panels.java` (manteniendo intacta la guardia de `v.paused` para modales, login y reproductor).
+  - En `Backup.java`, exportar siempre `classic=false` y, al importar respaldos antiguos que incluyan `"classic": true`, ignorar de forma segura esa bandera sin activar la vista clásica ni romper la importación del resto de ajustes.
+
+---
+
+## Fase 3 — Pruebas automatizadas completas (`tests/unit_perf.py`, `tests/navigation.py`, `tests/check.py`)
+
+- [ ] **3.1. Añadir cobertura en `tests/unit_perf.py`**
+  - Validar la acción **`Grabar`** en `PlayerControls` y en el menú rápido de TV en vivo de `Panels` (invoca `setModal("record")`, oculta el HUD y solo aparece en TV en vivo).
+  - Validar **`Quitar de Continuar viendo`** (`c.hide(item)`) y **`Cerrar sesión`** (confirmación de 2 pasos → `c.logout()`).
+  - Validar que `Backup` ignora `"classic": true` en respaldos heredados y que `Cinema.smali` ya no contiene el conmutador `"Vista clásica"` ni la preferencia activa `"classic22"`.
+- [ ] **3.2. Ejecutar todas las suites offline**
+  - Verificar sin errores: `scripts/check_rd_streams.py`, `tests/unit_perf.py`, `tests/navigation.py` y `tests/check.py`.
+
+---
+
+## Fase 4 — Compilación de pruebas (`2.3p1`, `versionCode 29`) y verificación en Fire TV
+
+- [ ] **4.1. Compilar y firmar `Xuper-FF-2.3p1-FireTV-pruebas.apk`**
+  - Ejecutar `build.sh` con `BUILD_FLAVOR=pruebas`, `VERSION_NAME=2.3p1`, `VERSION_CODE=29` y `keystore-pruebas.jks`.
+  - Verificar `apksigner verify` (v2/v3), `zipalign -c 4`, `aapt2 dump badging` (`com.xupertv.ffpr.tv`, `Xuper PR`, `2.3p1`, `code 29`) y `0` clases duplicadas entre DEX.
+- [ ] **4.2. Validación en Fire TV físico (`10.0.0.56:5555`, modelo `AFTSSS`)**
+  - Instalar en sitio con `adb install -r` conservando datos.
+  - Verificar en pantalla:
+    1. Al pulsar `Menú` en navegación **ya no** cambia a Vista clásica.
+    2. En TV en vivo, el menú rápido muestra **Grabar** y abre el diálogo de grabación nativo sin errores.
+    3. En **Ajustes**, aparece **Cerrar sesión** con confirmación segura (probando *Cancelar* sin cerrar la sesión real).
+    4. En **Continuar viendo** / detalle de un título en historial, aparece la opción **Quitar de Continuar viendo**.
+    5. Logcat con **0 errores** fatales, `NullPointerException` ni fallos de `MediaCodec`/`Surface`; limpiar temporales y detener con `am force-stop com.xupertv.ffpr.tv`.
