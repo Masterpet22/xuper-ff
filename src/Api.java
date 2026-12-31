@@ -12,7 +12,7 @@ class Cinema extends View {
  Guide guide;
  java.util.ArrayList<TvItem> rd;
  List<TvItem> indexed;
- native TvItem item(); native void brand(); native void sidebar(); native void detail(); native void gridDraw(); native void prepareQuery() throws Exception; native int count();
+ native TvItem item(); native void brand(); native void avatar(int x,int y,int size,int col); native void sidebar(); native void detail(); native void gridDraw(); native void prepareQuery() throws Exception; native int count();
  native String mode();native void tile(TvItem t,int x,int y,int w,int h,boolean focus);
  native void text(String s,float x,float y,float size,int color,float w,boolean bold);
  native void button(String s,int l,int top,int w,boolean f);
@@ -35,7 +35,7 @@ class NativeTvController {
  native JSONObject getPrefs();native JSONObject getMetadata();native void setModal(String key);native void setModalData(JSONObject j);
  native void setRoute(String s);native void setting(String k,Object v);native void navigate(String s);
  native void openMultiScreen(TvItem t); native void reloadLibrary();native List<JSONObject> getSportsEvents();native List<JSONObject> getSportsChannels();native List<JSONObject> getSportsChannelGroups();native boolean getSportsLoading();native boolean getSportsChannelsLoading();native String getSportsError();native void ensureSportsCatalog(boolean f,boolean s);native void openSportsEvent(JSONObject j);native void openSportsChannel(JSONObject j);native void loadSportsChannelGroup(JSONObject j,boolean f);native List<JSONObject> getRecords();native void recording(String a,JSONObject j);native void random(String s,boolean b);native void playRandomEpisodeOfSeries(TvItem t);native JSONObject getDownload();native void setDownload(JSONObject j);native List<TvItem> randomSeriesPool();native void probeDownload(TvItem t);native void trailer(String s);
- native void control(String s,Object value);native String getPlaybackState();native double getPlaybackPosition();native double getPlaybackDuration();native boolean getMultiActive();native TvItem getMultiSlot0();native TvItem getMultiSlot1();native int getMultiAudioSlot();native void selectMultiAudio(int i);native void swapMultiSlots();
+ native void control(String s,Object value);native String getPlaybackState();native double getPlaybackPosition();native double getPlaybackDuration();native boolean getMultiActive();native void setMultiActive(boolean b);native TvItem getMultiSlot0();native TvItem getMultiSlot1();native int getMultiAudioSlot();native void selectMultiAudio(int i);native void swapMultiSlots();
  native List<TvItem> recentLiveChannels();native List<TvItem> favorites(String kind);native void tuneMultiSlot(int slot,TvItem item);
  native List<TvItem> getEpisodes();native int getNextSeconds();native TvItem lastLiveChannel();native void play(TvItem t,boolean a,boolean b);native void setNotice(String s);
  native List<TvItem> history();native void hide(TvItem t);native void logout();native void record(int minutes);native boolean favorite(TvItem t);native void toggleFavorite(TvItem t);

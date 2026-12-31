@@ -23,10 +23,10 @@
 
 ## Fase 1 — Reparación de `Buscar` (superposición, doble foco y acceso con mando)
 
-- [ ] **1.1. Limpiar el área derecha y eliminar el doble foco en `Buscar`**
+- [x] **1.1. Limpiar el área derecha y eliminar el doble foco en `Buscar`**
   - En `Panels.draw()` / `Panels.drawSearchExtras()`, cubrir limpiamente el área derecha (`x=548..1280, y=156..720`) con fondo sólido antes de pintar `Teclado / Voz del sistema` y `Búsquedas recientes` para que nunca se superponga con las portadas ni con el pie de `Cinema.gridDraw()`.
   - Evitar el borde de foco duplicado en la grilla trasera cuando `searchPanel` esté activo y conservar el espacio limpio bajo el selector `Películas › Series`.
-- [ ] **1.2. Navegación D-pad completa en `Buscar` (con y sin texto)**
+- [x] **1.2. Navegación D-pad completa en `Buscar` (con y sin texto)**
   - Desde `searchPanel` con `searchIdx == 0`, permitir subir (`↑`) directamente al selector superior `Películas › Series` (`v.r = -1`, `searchPanel = false`, `v.typing = false`) sin callejones sin salida.
   - Exponer acceso directo a **`Teclado / Voz del sistema`** también cuando ya existe texto en `query` (p. ej. atajo claro en el borde inferior del teclado o tecla `↓` desde la fila inferior para abrir el diálogo de dictado/teclado del sistema sin perder lo escrito).
   - Asegurar salida limpia al rail lateral (`←` en columna izquierda del teclado o `Atrás` coherente).
@@ -35,13 +35,13 @@
 
 ## Fase 2 — Eliminación de superposiciones en Reproductor, Multivista, `Más opciones` y Modales
 
-- [ ] **2.1. Coordinación de chrome en Reproductor VOD y HUD limpio en `TV en vivo`**
+- [x] **2.1. Coordinación de chrome en Reproductor VOD y HUD limpio en `TV en vivo`**
   - En `Panels.sync()` y `Panels.key()`, invocar `c.setChrome(false)` también al iniciar reproducción VOD/series y al mostrar el HUD de `Panels`, evitando la colisión del encabezado superior sobre los botones nativos `←` / título / favoritos.
   - En `Panels.controls()` para TV en vivo (`isLiveItem`), sustituir la barra numérica del búfer HLS (`0:00:02 / 0:00:23`) por un distintivo `EN VIVO` + programa EPG y horario actual (reutilizando `zapProgram` / `zapSchedule`).
-- [ ] **2.2. Unificar controles en `Multivista` sin doble cabecera ni doble barra**
+- [x] **2.2. Unificar controles en `Multivista` sin doble cabecera ni doble barra**
   - Evitar dibujar `XUPER FF` y títulos duplicados sobre el encabezado nativo de `Multivista` (`PANTALLA 1 · AUDIO ACTIVO` / `PANTALLA 2 · SILENCIO`).
   - Cuando `hud` de `Panels` esté activo en `Multivista`, cubrir limpiamente la franja inferior nativa (`y=572..720`) con fondo sólido/degradado opaco, incluir el botón **`Ver en grande`** (sintonizar a pantalla completa la ranura de audio activa) junto a `Audio 1`, `Audio 2`, `Intercambiar` y `Cambiar canal`, y asegurar que las teclas de `Panels` no filtren ni disparen el diálogo nativo en paralelo.
-- [ ] **2.3. Fondo limpio en `Más opciones`, marco limpio en modales nativos y versión real**
+- [x] **2.3. Fondo limpio en `Más opciones`, marco limpio en modales nativos y versión real**
   - En `Panels.draw()` para `p.details` (`Más opciones`), usar un fondo oscuro opaco limpio (`0xf5070707`) o panel delimitado para eliminar el efecto fantasma de los botones y portadas de la ficha detrás.
   - En `Panels.dialog()`, cubrir limpiamente el área superior donde asoma la cabecera clásica de `v.base` (o ajustar máscara/escala del contenedor modal) para que solo se vea el diálogo activo sin barra de navegación clásica duplicada.
   - En `Panels.drawOptions()`, mostrar la versión real de la app obtenida del `PackageManager` (con respaldo seguro sin asignaciones por frame) en lugar de `"XUPER FF 2.2"`.
@@ -50,11 +50,11 @@
 
 ## Fase 3 — Foco visible en listas vacías, EPG limpia y memoria de posición en `Más`
 
-- [ ] **3.1. Foco garantizado en listas vacías (`Mi lista` y `TV en vivo`)**
+- [x] **3.1. Foco garantizado en listas vacías (`Mi lista` y `TV en vivo`)**
   - En `ui/com/xupertv/plus/tv/Cinema.smali` (`rebuild()` / `favorites()` / `handle()` / `guideKey()`), cuando la lista actual esté vacía (`count() == 0`), forzar `r = -1` sobre la barra de filtros (`Todo / Películas / Series / TV en vivo` en `Mi lista`, y `Dominicana / Todos / Favoritos / Multivista` en `TV en vivo`) y bloquear la bajada a `r = 0` mientras no existan elementos, evitando que el foco desaparezca.
-- [ ] **3.2. Línea roja EPG sin cortar texto en `TV en vivo`**
+- [x] **3.2. Línea roja EPG sin cortar texto en `TV en vivo`**
   - En `Cinema.smali` (`live()`), dibujar la línea vertical roja de hora actual antes del texto de las filas (o respetando el área de texto sin cruzar `"Ver canal en directo"` / `"Sin programación"`), manteniendo el marcador superior limpio.
-- [ ] **3.3. Memoria de posición en `Más`, estados vacíos claros y guía en `Episodio al azar`**
+- [x] **3.3. Memoria de posición en `Más`, estados vacíos claros y guía en `Episodio al azar`**
   - En `Panels.java`, recordar `lastMoreIndex` al navegar desde `Más` hacia `Deportes`, `Grabaciones`, `Descargas` o `Episodio al azar` y restaurarlo al regresar a `Más`.
   - En `Panels.drawList()`:
     - Añadir leyenda inferior clara (`← Menú · Atrás Volver`) en `Grabaciones` vacía y foco visual explícito en la acción `Actualizar` cuando `Deportes` no tiene resultados.
@@ -64,12 +64,12 @@
 
 ## Fase 4 — Pruebas automatizadas (`tests/unit_perf.py`), compilación `2.3p4` (`versionCode 32`) y re-auditoría en Fire TV
 
-- [ ] **4.1. Ampliar pruebas en `tests/unit_perf.py` y ejecutar todas las suites offline**
+- [x] **4.1. Ampliar pruebas en `tests/unit_perf.py` y ejecutar todas las suites offline**
   - Añadir pruebas para:
     - `Buscar`: transición `↑` desde `searchPanel` a selector de tipo, limpieza visual sin doble foco y acceso a teclado/voz con consulta activa.
     - Reproductor VOD (`c.setChrome(false)` al iniciar y al abrir HUD), HUD Live sin barra falsa de búfer y Multivista (incluyendo `Ver en grande`).
     - Restauración de `lastMoreIndex` al volver a `Más`, versión dinámica sin asignación en `onDraw` y validaciones Smali de foco en `Mi lista` / `TV en vivo` vacías.
   - Verificar sin errores: `scripts/check_rd_streams.py`, `tests/unit_perf.py`, `tests/navigation.py` y `tests/check.py`.
-- [ ] **4.2. Compilar `Xuper-FF-2.3p4-FireTV-pruebas.apk` (`versionCode 32`) y re-auditar en Fire TV físico (`10.0.0.56:5555`, `AFTSSS`)**
+- [x] **4.2. Compilar `Xuper-FF-2.3p4-FireTV-pruebas.apk` (`versionCode 32`) y re-auditar en Fire TV físico (`10.0.0.56:5555`, `AFTSSS`)**
   - Compilar, firmar y verificar `apksigner verify` (v2/v3), `zipalign -c 4`, `aapt2 dump badging` y `0` clases duplicadas en DEX.
   - Instalar con `adb install -r` y capturar nuevamente todas las pantallas auditadas (`Buscar`, `Mi lista` vacía, `TV en vivo` EPG + HUD, `VOD` inicio + HUD, `Más opciones`, modales `Búfer`/`Red`, `Más` retorno, `Grabaciones`, `Episodio al azar`, `Multivista`), comprobando **0 superposiciones**, **0 controles inaccesibles** y **0 errores** en Logcat.

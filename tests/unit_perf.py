@@ -344,14 +344,29 @@ public interface SharedPreferences {
     String getString(String k, String def);
 }
 """,
+    "android/content/pm/PackageInfo.java": """
+package android.content.pm;
+public class PackageInfo {
+    public String versionName = "2.3p4";
+}
+""",
+    "android/content/pm/PackageManager.java": """
+package android.content.pm;
+public class PackageManager {
+    public PackageInfo getPackageInfo(String pkg, int flags) { return new PackageInfo(); }
+}
+""",
     "android/content/Context.java": """
 package android.content;
+import android.content.pm.PackageManager;
 import java.io.File;
 import java.util.*;
 public class Context {
     final Map<String, Object> spMap = new HashMap<>();
     public final List<ComponentCallbacks> callbacks = new ArrayList<>();
+    private final PackageManager pm = new PackageManager();
     public String getPackageName() { return "com.xupertv.ffpr.tv"; }
+    public PackageManager getPackageManager() { return pm; }
     public Context getApplicationContext() { return this; }
     public void registerComponentCallbacks(ComponentCallbacks cb) { if (cb != null) callbacks.add(cb); }
     public File getCacheDir() { return null; }
@@ -816,6 +831,7 @@ class MockCtrl extends NativeTvController {
     List<String> modalCalls = new ArrayList<>();
     List<String> hiddenKeys = new ArrayList<>();
     List<Integer> recordCalls = new ArrayList<>();
+    List<Boolean> chromeCalls = new ArrayList<>();
     int logoutCalls = 0;
     List<TvItem> episodes = new ArrayList<>();
     int nextSeconds = 0;
@@ -879,6 +895,7 @@ class MockCtrl extends NativeTvController {
     double getPlaybackPosition() { return pos; }
     double getPlaybackDuration() { return dur; }
     boolean getMultiActive() { return multiActive; }
+    void setMultiActive(boolean b) { multiActive = b; }
     TvItem getMultiSlot0() { return slot0; }
     TvItem getMultiSlot1() { return slot1; }
     int getMultiAudioSlot() { return audioSlot; }
@@ -901,6 +918,7 @@ class MockCtrl extends NativeTvController {
     void setPlaybackPosition(double d) { pos = d; }
     void setPlaybackDuration(double d) { dur = d; }
     void setPlaybackState(String s) { state = s; }
+    void setChrome(boolean b) { chromeCalls.add(b); }
 }
 
 class MockCinema extends Cinema {
@@ -1020,22 +1038,29 @@ public class SuiteTv {
         assert !Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_REWIND));
         ctrl.dur = 120.0;
 
-        // En Multivista: INFO abre HUD, 4º botón abre selector de canal y tuneMultiSlot sintoniza sin salir
+        // En Multivista: sin HUD no pinta cabecera duplicada; con INFO abre HUD de 5 botones ("Ver en grande") y selector de canal
         ctrl.multiActive = true;
         ctrl.audioSlot = 0;
+        ctrl.slot0 = new MockItem("live", "Canal A", "chA");
+        ctrl.slot1 = new MockItem("live", "Canal B", "chB");
         ctrl.recentLive.clear();
         ctrl.favLive.clear();
         ctrl.tunedCalls.clear();
-        ctrl.recentLive.add(new MockItem("live", "Canal A", "chA"));
-        ctrl.recentLive.add(new MockItem("live", "Canal B", "chB"));
+        ctrl.playedCalls.clear();
+        ctrl.recentLive.add(ctrl.slot0);
+        ctrl.recentLive.add(ctrl.slot1);
         ctrl.favLive.add(new MockItem("live", "Canal B", "chB")); // duplicado -> deduplicar
         ctrl.favLive.add(new MockItem("live", "Canal C", "chC"));
-        Panels.of(v).hud = false;
+        Panels.update(v);
+        assert !Panels.of(v).hud && !Panels.draw(v, canvas); // sin cabecera duplicada en Multivista
         Panels.of(v).multiPicker = false;
         assert !Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE));
         assert !Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD));
         assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_INFO));
         assert Panels.of(v).hud;
+        v.drawnTexts.clear();
+        assert Panels.draw(v, canvas);
+        assert v.drawnTexts.contains("Ver en grande") && v.drawnTexts.contains("Cambiar canal");
         // Mover al 4º botón ("Cambiar canal", índice 3) y pulsar OK
         for (int s = 0; s < 3; s++) assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT));
         assert Panels.of(v).action == 3;
@@ -1049,7 +1074,35 @@ public class SuiteTv {
         assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN));
         assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER));
         assert ctrl.tunedCalls.contains("1:chC") && !Panels.of(v).multiPicker && !Panels.of(v).hud;
-        ctrl.multiActive = false;
+        // Probar 5º botón ("Ver en grande", índice 4) -> sale de Multivista y reproduce ranura activa
+        ctrl.audioSlot = 1;
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_INFO));
+        for (int s = 0; s < 4; s++) assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT));
+        assert Panels.of(v).action == 4;
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER));
+        assert !ctrl.multiActive && ctrl.playedCalls.contains("chB") && !Panels.of(v).hud;
+
+        // Reproductor VOD oculta chrome nativo al iniciar y al abrir HUD; Live HUD muestra EN VIVO sin barra de búfer HLS
+        ctrl.chromeCalls.clear();
+        ctrl.player = new MockItem("movie", "Peli Chrome", "mov-ch");
+        ctrl.dur = 5400.0;
+        ctrl.pos = 120.0;
+        Panels.update(v);
+        assert ctrl.chromeCalls.contains(Boolean.FALSE);
+        ctrl.chromeCalls.clear();
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MENU));
+        assert Panels.of(v).hud && ctrl.chromeCalls.contains(Boolean.FALSE);
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MENU));
+
+        ctrl.player = new MockItem("live", "RD: FF Antena 7 HD", "live-hud-check");
+        ctrl.dur = 23.0; // ventana de búfer HLS que NO debe mostrarse como duración VOD
+        ctrl.pos = 2.0;
+        Panels.update(v);
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MENU));
+        v.drawnTexts.clear();
+        assert Panels.draw(v, canvas);
+        assert v.drawnTexts.contains("EN VIVO") && !v.drawnTexts.contains("0:00:02  /  0:00:23");
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MENU));
 
         // Zapping rápido en TV en vivo (CH+/CH- y DPAD UP/DOWN con HUD oculto) + mini-banner EPG
         MockItem z1 = new MockItem("live", "RD: FF Antena 7 HD", "z1");
@@ -1291,6 +1344,68 @@ public class SuiteTv {
         // Atrás devuelve foco al teclado
         assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK));
         assert !Panels.of(v).searchPanel && v.typing;
+
+        // Desde searchPanel (searchIdx == 0), Arriba sube al selector Películas/Series (v.r = -1)
+        v.key = 7;
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT));
+        assert Panels.of(v).searchPanel && Panels.of(v).searchIdx == 0;
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_UP));
+        assert !Panels.of(v).searchPanel && !v.typing && v.r == -1;
+
+        // Con texto escrito, Abajo en la última fila del teclado enfoca el botón Teclado/Voz del sistema
+        v.query = "Dune";
+        v.r = 0;
+        v.typing = true;
+        v.key = 32;
+        v.resultCount = 3;
+        Panels.update(v);
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN));
+        assert Panels.of(v).searchVoiceFocus && !v.typing;
+        v.drawnTexts.clear();
+        assert Panels.draw(v, canvas);
+        assert v.drawnTexts.contains("Teclado / Voz del sistema");
+        // Derecha salta a resultados, Arriba vuelve al teclado y Izquierda abre rail
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT));
+        assert !Panels.of(v).searchVoiceFocus && !v.typing && v.x == 0;
+        v.typing = true;
+        v.key = 32;
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN));
+        assert Panels.of(v).searchVoiceFocus;
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_LEFT));
+        assert !Panels.of(v).searchVoiceFocus && v.rail;
+        v.rail = false;
+
+        // Memoria de posición en Más, versión dinámica, Grabaciones vacía y contador en Episodio al azar
+        v.page = "more";
+        Panels.update(v);
+        assert "2.3p4".equals(Panels.of(v).appVersion);
+        v.drawnTexts.clear();
+        assert Panels.draw(v, canvas);
+        assert v.drawnTexts.contains("Test    /    XUPER FF 2.3p4");
+        Panels.of(v).index = 4; // Descargas
+        Panels.of(v).select(v);
+        assert Panels.of(v).lastMoreIndex == 4;
+        v.page = "downloads";
+        Panels.update(v);
+        v.page = "more";
+        Panels.update(v);
+        assert Panels.of(v).index == 4;
+
+        v.page = "recordings";
+        Panels.update(v);
+        v.drawnTexts.clear();
+        assert Panels.draw(v, canvas);
+        assert v.drawnTexts.contains("←   Menú     ·     Atrás   Volver");
+
+        v.page = "random";
+        Panels.update(v);
+        Panels.of(v).series = Arrays.<TvItem>asList(
+            new MockItem("series", "Serie 1", "s1"),
+            new MockItem("series", "Serie 2", "s2")
+        );
+        v.drawnTexts.clear();
+        assert Panels.draw(v, canvas);
+        assert v.drawnTexts.contains("1 / 2");
 
         // Respaldo de datos: serialización, escritura atómica, validación, importación idempotente y submenú Ajustes
         JSONObject samplePrefs = new JSONObject().put("renderMode", "compatible").put("autoplay", false).put("subtitlesOff", false);
@@ -2472,6 +2587,17 @@ def verify_bytecode(out_dir: Path) -> None:
     assert "Cinema$5" not in cinema_code, "Cinema.smali aún referencia Cinema$5"
     assert not (ROOT / "ui" / "com" / "xupertv" / "plus" / "tv" / "Cinema$5.smali").exists()
     assert not (ROOT / "ui" / "com" / "xupertv" / "plus" / "tv" / "Cinema$5$1.smali").exists()
+
+    # Confirmar versión dinámica en Panels.drawOptions (sin PackageManager en onDraw ni versión fija 2.2)
+    draw_opts_start = javap_panels.index("void drawOptions(com.xupertv.plus.tv.Cinema);")
+    draw_opts_end = javap_panels.find("\n\n", draw_opts_start)
+    draw_opts_body = javap_panels[draw_opts_start:] if draw_opts_end < 0 else javap_panels[draw_opts_start:draw_opts_end]
+    assert "getPackageManager" not in draw_opts_body, "PackageManager no debe consultarse dentro de drawOptions/onDraw"
+    assert "XUPER FF 2.2" not in (SRC / "Panels.java").read_text(encoding="utf-8"), "Panels.java aún tiene la versión fija 2.2"
+
+    # Confirmar protección de foco en listas vacías y línea EPG previa a filas en Cinema.smali
+    assert ":cond_empty_tab_chk" in cinema_code and ":cond_empty_tab_done" in cinema_code, "Falta guarda de foco en listas vacías en Cinema.rebuild"
+    assert ":cond_epg_line_skip" in cinema_code, "Falta reordenamiento de línea roja EPG en Cinema.live"
 
     # Confirmar eliminación de Vista clásica en Cinema.smali
     assert "Vista cl\\u00e1sica" not in cinema_code, "Cinema.smali aún contiene el toast de Vista clásica"

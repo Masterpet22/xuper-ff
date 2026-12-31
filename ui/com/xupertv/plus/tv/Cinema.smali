@@ -3879,6 +3879,12 @@
 
     .line 500
     :cond_3
+    invoke-virtual {p0}, Lcom/xupertv/plus/tv/Cinema;->count()I
+
+    move-result p1
+
+    if-lez p1, :cond_9
+
     iput v2, p0, Lcom/xupertv/plus/tv/Cinema;->r:I
 
     .line 502
@@ -5053,6 +5059,12 @@
     if-lez v1, :cond_4d
 
     :cond_41
+    invoke-virtual {v0}, Lcom/xupertv/plus/tv/Cinema;->count()I
+
+    move-result v2
+
+    if-lez v2, :cond_4d
+
     iput v4, v0, Lcom/xupertv/plus/tv/Cinema;->r:I
 
     goto/16 :goto_10
@@ -7497,49 +7509,31 @@
     move-result v17
 
     .line 529
-    move/from16 v1, v17
-
-    :goto_e
-    add-int/lit8 v2, v17, 0x5
-
-    invoke-virtual {v0}, Lcom/xupertv/plus/tv/Cinema;->count()I
-
-    move-result v3
-
-    invoke-static {v2, v3}, Ljava/lang/Math;->min(II)I
-
-    move-result v2
-
-    const/high16 v3, 0x40800000    # 4.0f
-
-    const v18, 0x4a5bba00    # 3600000.0f
-
-    const v19, 0x438b8000    # 279.0f
-
-    if-lt v1, v2, :cond_12
-
-    .line 545
     iget v1, v0, Lcom/xupertv/plus/tv/Cinema;->shift:I
 
-    if-nez v1, :cond_11
+    if-nez v1, :cond_epg_line_skip
 
     invoke-virtual {v0}, Lcom/xupertv/plus/tv/Cinema;->count()I
 
     move-result v1
 
-    if-lez v1, :cond_11
+    if-lez v1, :cond_epg_line_skip
 
-    const/16 v2, 0x183
+    sub-long v1, v9, v13
 
-    int-to-float v1, v2
+    long-to-float v2, v1
 
-    sub-long/2addr v9, v13
+    const v1, 0x438b8000    # 279.0f
 
-    long-to-float v2, v9
+    mul-float/2addr v2, v1
 
-    mul-float v2, v2, v19
+    const v1, 0x4a5bba00    # 3600000.0f
 
-    div-float v2, v2, v18
+    div-float/2addr v2, v1
+
+    const/16 v1, 0x183
+
+    int-to-float v1, v1
 
     add-float/2addr v1, v2
 
@@ -7563,8 +7557,6 @@
 
     const/high16 v2, 0x43b20000    # 356.0f
 
-    move v7, v3
-
     const/high16 v3, 0x40000000    # 2.0f
 
     invoke-virtual/range {v0 .. v6}, Lcom/xupertv/plus/tv/Cinema;->box(FFFFIF)V
@@ -7583,12 +7575,35 @@
 
     const/high16 v3, 0x43b30000    # 358.0f
 
-    iget-object v4, v0, Lcom/xupertv/plus/tv/Cinema;->p:Landroid/graphics/Paint;
+    const/high16 v4, 0x40800000    # 4.0f
 
-    invoke-virtual {v2, v1, v3, v7, v4}, Landroid/graphics/Canvas;->drawCircle(FFFLandroid/graphics/Paint;)V
+    iget-object v5, v0, Lcom/xupertv/plus/tv/Cinema;->p:Landroid/graphics/Paint;
+
+    invoke-virtual {v2, v1, v3, v4, v5}, Landroid/graphics/Canvas;->drawCircle(FFFLandroid/graphics/Paint;)V
+
+    :cond_epg_line_skip
+    move/from16 v1, v17
+
+    :goto_e
+    add-int/lit8 v2, v17, 0x5
+
+    invoke-virtual {v0}, Lcom/xupertv/plus/tv/Cinema;->count()I
+
+    move-result v3
+
+    invoke-static {v2, v3}, Ljava/lang/Math;->min(II)I
+
+    move-result v2
+
+    const/high16 v3, 0x40800000    # 4.0f
+
+    const v18, 0x4a5bba00    # 3600000.0f
+
+    const v19, 0x438b8000    # 279.0f
+
+    if-lt v1, v2, :cond_12
 
     .line 546
-    :cond_11
     const v6, 0x448ac000    # 1110.0f
 
     const/4 v7, 0x0
@@ -10873,6 +10888,36 @@
 
     .line 245
     :cond_23
+    iget-object v0, p0, Lcom/xupertv/plus/tv/Cinema;->page:Ljava/lang/String;
+
+    const-string v2, "favorites"
+
+    invoke-virtual {v0, v2}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+
+    move-result v2
+
+    if-nez v2, :cond_empty_tab_chk
+
+    const-string v2, "rd"
+
+    invoke-virtual {v0, v2}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+
+    move-result v2
+
+    if-eqz v2, :cond_empty_tab_done
+
+    :cond_empty_tab_chk
+    invoke-virtual {p0}, Lcom/xupertv/plus/tv/Cinema;->count()I
+
+    move-result v0
+
+    if-nez v0, :cond_empty_tab_done
+
+    const/4 v0, -0x1
+
+    iput v0, p0, Lcom/xupertv/plus/tv/Cinema;->r:I
+
+    :cond_empty_tab_done
     iget-object v0, p0, Lcom/xupertv/plus/tv/Cinema;->page:Ljava/lang/String;
 
     invoke-virtual {v0, v1}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
