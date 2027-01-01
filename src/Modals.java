@@ -3,6 +3,8 @@ package com.xupertv.plus.tv;
 import android.app.AlertDialog;
 import android.content.Context;
 import android.content.DialogInterface;
+import android.graphics.Paint;
+import android.graphics.Typeface;
 import android.view.inputmethod.EditorInfo;
 import android.widget.EditText;
 import java.util.ArrayList;
@@ -95,6 +97,13 @@ final class Modals {
 
     static final int LIST_VISIBLE = 5;
     static final int PROFILES_VISIBLE = 4;
+    static final int INFO_VISIBLE = 10;
+    static final String INFO_CAST = "Información y reparto";
+
+    static final int INFO_LINE_BODY = 0;
+    static final int INFO_LINE_HEAD = 1;
+    static final int INFO_LINE_DIM = 2;
+    static final int INFO_LINE_SPACER = 3;
 
     String active = "";
     int index = 0;
@@ -171,6 +180,23 @@ final class Modals {
     JSONObject pendingRecord = null;
     String pendingRecordName = "";
 
+    // Cached "Información y reparto" state (rebuilt in refreshInfoCast, read-only in drawInfoCast)
+    TvItem infoItem = null;
+    String infoTmdbKey = "";
+    String infoTitle = "";
+    boolean infoHasRating = false;
+    String infoRatingText = "";
+    int infoRatingColor = DetailMeta.RATING_LOW;
+    float infoRatingWidth = 0f;
+    String infoMetaLine = "";
+    float infoMetaX = 174f;
+    String infoTrailerUrl = "";
+    boolean infoHasTmdb = false;
+    boolean infoLoading = false;
+    final List<String> infoLines = new ArrayList<>();
+    int[] infoLineKinds = new int[0];
+    final Paint infoMeasure = new Paint(Paint.ANTI_ALIAS_FLAG);
+
     static boolean handles(String modal) {
         return "buffer".equals(modal)
             || "network".equals(modal)
@@ -188,7 +214,8 @@ final class Modals {
             || "subtitle".equals(modal)
             || "record".equals(modal)
             || "record-delete".equals(modal)
-            || "sports-signals".equals(modal);
+            || "sports-signals".equals(modal)
+            || "info-cast".equals(modal);
     }
 
     boolean isPlayerModal() {
@@ -219,11 +246,33 @@ final class Modals {
         pinReturnTo = "";
         pendingRecord = null;
         pendingRecordName = "";
+        infoItem = null;
+        infoTmdbKey = "";
+        infoTrailerUrl = "";
     }
 
     void close(Cinema v) {
         closeSilent();
         if (v != null) v.invalidate();
+    }
+
+    void openInfoCast(Cinema v, TvItem item, String appVersion) {
+        if (v == null || item == null) return;
+        versionLabel = (appVersion == null || appVersion.isEmpty()) ? "XUPER FF" : "XUPER FF " + appVersion;
+        active = "info-cast";
+        infoItem = item;
+        infoTmdbKey = Tmdb.cacheKey(item);
+        index = 0;
+        scroll = 0;
+        focusArea = 0;
+        actionIdx = 0;
+        dataSig = 0;
+        Tmdb.loadCreditLogo(v);
+        if (!infoTmdbKey.isEmpty() && Tmdb.cachedSummary(infoTmdbKey) == null) {
+            Tmdb.prefetch(v, item, infoTmdbKey);
+        }
+        refreshInfoCast(v);
+        v.invalidate();
     }
 
     void openRecordDelete(Cinema v, JSONObject rec, String appVersion) {
@@ -344,6 +393,13 @@ final class Modals {
             active = "sports-signals";
             refreshSignals(c);
             selectActiveSignalRow();
+        } else if ("info-cast".equals(kind)) {
+            TvItem d = c == null ? null : c.getDetail();
+            if (d != null) {
+                openInfoCast(v, d, appVersion);
+                return;
+            }
+            closeSilent();
         }
         if (v != null) v.invalidate();
     }
@@ -371,6 +427,8 @@ final class Modals {
             if (refreshTracks(c, true)) v.invalidate();
         } else if ("sports-signals".equals(active)) {
             if (refreshSignals(c)) v.invalidate();
+        } else if ("info-cast".equals(active)) {
+            if (refreshInfoCast(v)) v.invalidate();
         }
     }
 
@@ -418,7 +476,30 @@ final class Modals {
         if ("record".equals(active)) return keyRecord(v, dx, dy, ok);
         if ("record-delete".equals(active)) return keyRecordDelete(v, dx, dy, ok);
         if ("sports-signals".equals(active)) return keySignals(v, dy, ok);
+        if ("info-cast".equals(active)) return keyInfoCast(v, dx, dy, ok);
         return false;
+    }
+
+    private boolean keyInfoCast(Cinema v, int dx, int dy, boolean ok) {
+        int maxScroll = Math.max(0, infoLines.size() - INFO_VISIBLE);
+        boolean hasTrailer = !infoTrailerUrl.isEmpty();
+        if (dy != 0 && maxScroll > 0) {
+            scroll = Panels.clamp(scroll + dy, maxScroll + 1);
+            updateInfoScrollLabel();
+        } else if (dx != 0 && hasTrailer) {
+            index = (index == 0) ? 1 : 0;
+        } else if (ok) {
+            if (hasTrailer && index == 0) {
+                String url = infoTrailerUrl;
+                close(v);
+                v.c.trailer(url);
+                return true;
+            }
+            close(v);
+            return true;
+        }
+        v.invalidate();
+        return true;
     }
 
     private boolean keyTracks(Cinema v, int dy, boolean ok, boolean subtitle) {
@@ -987,6 +1068,7 @@ final class Modals {
         else if ("record".equals(active)) drawRecord(v);
         else if ("record-delete".equals(active)) drawRecordDelete(v);
         else if ("sports-signals".equals(active)) drawSignals(v);
+        else if ("info-cast".equals(active)) drawInfoCast(v);
     }
 
     private void drawBuffer(Cinema v) {
@@ -1290,6 +1372,67 @@ final class Modals {
         if (!scrollLabel.isEmpty()) v.text(scrollLabel, 940, 608, 16, WHITE, 166, true);
     }
 
+    private void drawInfoCast(Cinema v) {
+        v.text(infoTitle, 174, 148, 30, WHITE, infoHasTmdb ? 806f : 932f, true);
+        if (infoHasTmdb) {
+            Tmdb.drawCreditLogo(v, 112);
+        }
+        if (infoHasRating) {
+            v.box(173, 163, infoRatingWidth + 2f, 28f, DetailMeta.RATING_BORDER, 7f);
+            v.box(174, 164, infoRatingWidth, 26f, DetailMeta.RATING_BG, 6f);
+            v.box(174, 168, 4f, 18f, infoRatingColor, 2f);
+            v.text(infoRatingText, 186, 183, 16, infoRatingColor, infoRatingWidth - 14f, true);
+        }
+        if (!infoMetaLine.isEmpty()) {
+            float maxMetaW = (infoLoading ? 830f : 1098f) - infoMetaX;
+            v.text(infoMetaLine, infoMetaX, 183, 17, DIM, maxMetaW, false);
+        }
+        if (infoLoading) {
+            v.text("Consultando TMDB…", 864, 183, 15, AMBER, 240, true);
+        }
+        v.box(174, 200, 932, 1, BORDER, 0);
+
+        int total = infoLines.size();
+        int end = Math.min(total, scroll + INFO_VISIBLE);
+        for (int i = scroll; i < end; i++) {
+            int kind = i < infoLineKinds.length ? infoLineKinds[i] : INFO_LINE_BODY;
+            if (kind == INFO_LINE_SPACER) continue;
+            int y = 230 + (i - scroll) * 27;
+            String line = infoLines.get(i);
+            if (kind == INFO_LINE_HEAD) {
+                v.box(174, y - 12, 4, 14, RED, 2);
+                v.text(line, 186, y, 14, RED, 892, true);
+            } else if (kind == INFO_LINE_DIM) {
+                v.text(line, 174, y, 17, DIM, 906, false);
+            } else {
+                v.text(line, 174, y, 18, WHITE, 906, false);
+            }
+        }
+
+        if (total > INFO_VISIBLE) {
+            int trackTop = 214;
+            int trackH = 274;
+            int thumbH = Math.max(40, trackH * INFO_VISIBLE / total);
+            int maxScroll = total - INFO_VISIBLE;
+            int thumbTop = trackTop + (trackH - thumbH) * scroll / Math.max(1, maxScroll);
+            v.box(1102, trackTop, 6, trackH, BORDER, 3);
+            v.box(1102, thumbTop, 6, thumbH, RED, 3);
+        }
+
+        boolean hasTrailer = !infoTrailerUrl.isEmpty();
+        if (hasTrailer) {
+            v.button("Ver tráiler", 174, 514, 230, index == 0);
+            v.button("Cerrar", 424, 514, 200, index == 1);
+            v.text("↑ ↓ Desplazar   ·   ← → Botón   ·   OK Ejecutar   ·   Atrás Volver", 174, 608, 16, DIM, 740, false);
+        } else {
+            v.button("Cerrar", 174, 514, 200, true);
+            v.text("↑ ↓ Desplazar   ·   OK / Atrás Cerrar", 174, 608, 16, DIM, 740, false);
+        }
+        if (!scrollLabel.isEmpty()) {
+            v.text(scrollLabel, 920, 544, 16, DIM, 176, true);
+        }
+    }
+
     private void runNetworkTest(Cinema v) {
         if (v == null || v.c == null) return;
         NativeTvController c = v.c;
@@ -1547,6 +1690,211 @@ final class Modals {
         index = Panels.clamp(index, signalItems.size());
         updateListCounter(index, signalItems.size());
         return true;
+    }
+
+    private boolean refreshInfoCast(Cinema v) {
+        NativeTvController c = v == null ? null : v.c;
+        if (c == null || infoItem == null) return false;
+        TvItem item = infoItem;
+        JSONObject meta = c.getMetadata();
+        boolean series = "series".equals(item.getKind());
+        List<TvItem> eps = series ? c.getEpisodes() : null;
+        Tmdb.Summary tmdb = infoTmdbKey.isEmpty() ? null : Tmdb.cachedSummary(infoTmdbKey);
+        boolean inFlight = Tmdb.isInFlight(item);
+        String trailerUrl = findTrailerUrl(meta);
+        int metaLen = meta == null ? 0 : meta.length();
+        int epCount = eps == null ? 0 : eps.size();
+        int sig = Objects.hash(
+            safe(item.getKey()),
+            System.identityHashCode(meta),
+            metaLen,
+            epCount,
+            System.identityHashCode(tmdb),
+            inFlight,
+            trailerUrl
+        );
+        if (sig == dataSig) return false;
+        dataSig = sig;
+
+        infoTitle = safe(item.getName());
+        if (infoTitle.isEmpty()) infoTitle = INFO_CAST;
+        infoTrailerUrl = trailerUrl;
+        if (infoTrailerUrl.isEmpty()) index = 0;
+        infoHasTmdb = tmdb != null;
+        infoLoading = inFlight && tmdb == null;
+
+        double rating = DetailMeta.extractRating(meta, tmdb);
+        infoMeasure.setTypeface(Cinema.bold != null ? Cinema.bold : Typeface.DEFAULT_BOLD);
+        if (rating >= 0.05) {
+            infoHasRating = true;
+            infoRatingText = String.format(Locale.US, "★ %.1f", rating);
+            infoRatingColor = DetailMeta.ratingColorFor(rating);
+            infoMeasure.setTextSize(16f);
+            infoRatingWidth = Math.max(70f, infoMeasure.measureText(infoRatingText) + 22f);
+            infoMetaX = 174f + infoRatingWidth + 14f;
+        } else {
+            infoHasRating = false;
+            infoRatingText = "";
+            infoRatingColor = DetailMeta.RATING_LOW;
+            infoRatingWidth = 0f;
+            infoMetaX = 174f;
+        }
+
+        int year = DetailMeta.extractYear(item, meta, tmdb);
+        int runtime = series ? 0 : DetailMeta.extractDurationMinutes(item, meta, tmdb);
+        int seasons = 0, episodes = 0;
+        if (series) {
+            int[] epStats = DetailMeta.countEpisodes(eps);
+            seasons = epStats[0];
+            episodes = epStats[1];
+            if (seasons <= 0 && tmdb != null && tmdb.seasons > 0) seasons = tmdb.seasons;
+            if (episodes <= 0 && tmdb != null && tmdb.episodes > 0) episodes = tmdb.episodes;
+        }
+        List<String> genres = DetailMeta.extractGenres(meta, tmdb, 15);
+        StringBuilder metaSb = new StringBuilder();
+        if (tmdb != null && tmdb.voteCount > 0) {
+            metaSb.append(String.format(new Locale("es", "DO"), "%,d votos", tmdb.voteCount));
+        }
+        String primary = DetailMeta.buildPrimaryLine(series, false, year, runtime, seasons, episodes, genres.isEmpty());
+        if (!primary.isEmpty()) {
+            if (metaSb.length() > 0) metaSb.append("  ·  ");
+            metaSb.append(primary);
+        }
+        infoMetaLine = metaSb.toString();
+
+        infoLines.clear();
+        List<Integer> kinds = new ArrayList<>();
+        infoMeasure.setTypeface(Typeface.DEFAULT);
+
+        String tagline = DetailMeta.extractTagline(meta, tmdb);
+        if (!tagline.isEmpty()) {
+            infoMeasure.setTextSize(17f);
+            appendWrapped(infoLines, kinds, "«" + tagline + "»", 900f, INFO_LINE_DIM);
+            appendSpacer(infoLines, kinds);
+        }
+
+        if (!genres.isEmpty()) {
+            appendHeading(infoLines, kinds, "GÉNEROS");
+            infoMeasure.setTextSize(18f);
+            appendWrapped(infoLines, kinds, String.join("  ·  ", genres), 900f, INFO_LINE_BODY);
+            appendSpacer(infoLines, kinds);
+        }
+
+        String localPlot = meta == null ? "" : DetailMeta.oneLine(meta.optString("plot", ""));
+        String tmdbPlot = tmdb == null ? "" : DetailMeta.oneLine(tmdb.overview);
+        boolean preferTmdb = !tmdbPlot.isEmpty() && (tmdbPlot.length() > localPlot.length()
+            || localPlot.endsWith("…") || localPlot.endsWith("..."));
+        String fullPlot = preferTmdb ? tmdbPlot : localPlot;
+        appendHeading(infoLines, kinds, "SINOPSIS");
+        infoMeasure.setTextSize(18f);
+        if (!fullPlot.isEmpty()) {
+            appendWrapped(infoLines, kinds, fullPlot, 900f, INFO_LINE_BODY);
+        } else {
+            appendLine(infoLines, kinds, infoLoading ? "Cargando sinopsis desde TMDB…" : "Sin sinopsis disponible.", INFO_LINE_DIM);
+        }
+
+        String director = meta == null ? "" : DetailMeta.oneLine(meta.optString("director", ""));
+        if (director.isEmpty() && tmdb != null) director = DetailMeta.oneLine(tmdb.director);
+        if (!director.isEmpty()) {
+            appendSpacer(infoLines, kinds);
+            appendHeading(infoLines, kinds, series ? "CREACIÓN" : "DIRECCIÓN");
+            infoMeasure.setTextSize(18f);
+            appendWrapped(infoLines, kinds, director, 900f, INFO_LINE_BODY);
+        }
+
+        List<String> fullCast = DetailMeta.extractFullCast(meta, tmdb, 12);
+        if (!fullCast.isEmpty()) {
+            appendSpacer(infoLines, kinds);
+            appendHeading(infoLines, kinds, "REPARTO PRINCIPAL");
+            infoMeasure.setTextSize(18f);
+            appendWrapped(infoLines, kinds, String.join(", ", fullCast), 900f, INFO_LINE_BODY);
+        }
+
+        String origTitle = tmdb != null && !tmdb.originalTitle.isEmpty() ? tmdb.originalTitle : safe(item.getOriginalName());
+        String relDate = tmdb != null ? safe(tmdb.releaseDate) : "";
+        boolean showOrig = !origTitle.isEmpty() && !origTitle.equalsIgnoreCase(infoTitle);
+        if (showOrig || !relDate.isEmpty()) {
+            appendSpacer(infoLines, kinds);
+            appendHeading(infoLines, kinds, "FICHA ADICIONAL");
+            infoMeasure.setTextSize(17f);
+            if (showOrig) appendWrapped(infoLines, kinds, "Título original: " + origTitle, 900f, INFO_LINE_DIM);
+            if (!relDate.isEmpty()) appendWrapped(infoLines, kinds, (series ? "Primera emisión: " : "Estreno: ") + relDate, 900f, INFO_LINE_DIM);
+        }
+
+        if (infoHasTmdb) {
+            appendSpacer(infoLines, kinds);
+            appendLine(infoLines, kinds, "Fuente: The Movie Database (TMDB)", INFO_LINE_DIM);
+        }
+
+        infoLineKinds = new int[kinds.size()];
+        for (int i = 0; i < kinds.size(); i++) infoLineKinds[i] = kinds.get(i).intValue();
+        int maxScroll = Math.max(0, infoLines.size() - INFO_VISIBLE);
+        scroll = Panels.clamp(scroll, maxScroll + 1);
+        updateInfoScrollLabel();
+        return true;
+    }
+
+    private void updateInfoScrollLabel() {
+        int total = infoLines.size();
+        if (total <= INFO_VISIBLE) {
+            scrollLabel = "";
+            return;
+        }
+        int from = Math.min(total, scroll + 1);
+        int to = Math.min(total, scroll + INFO_VISIBLE);
+        scrollLabel = from + " - " + to + " de " + total;
+    }
+
+    private void appendHeading(List<String> lines, List<Integer> kinds, String heading) {
+        lines.add(heading);
+        kinds.add(Integer.valueOf(INFO_LINE_HEAD));
+    }
+
+    private void appendSpacer(List<String> lines, List<Integer> kinds) {
+        if (!lines.isEmpty() && kinds.get(kinds.size() - 1).intValue() != INFO_LINE_SPACER) {
+            lines.add("");
+            kinds.add(Integer.valueOf(INFO_LINE_SPACER));
+        }
+    }
+
+    private void appendLine(List<String> lines, List<Integer> kinds, String line, int kind) {
+        lines.add(line);
+        kinds.add(Integer.valueOf(kind));
+    }
+
+    private void appendWrapped(List<String> lines, List<Integer> kinds, String text, float maxWidth, int kind) {
+        String remaining = DetailMeta.oneLine(text);
+        int guard = 0;
+        while (!remaining.isEmpty() && guard++ < 60) {
+            if (infoMeasure.measureText(remaining) <= maxWidth) {
+                appendLine(lines, kinds, remaining, kind);
+                break;
+            }
+            int end = infoMeasure.breakText(remaining, true, maxWidth, null);
+            if (end > 0 && Character.isHighSurrogate(remaining.charAt(end - 1))) end--;
+            if (end <= 0) {
+                appendLine(lines, kinds, remaining, kind);
+                break;
+            }
+            int space = remaining.lastIndexOf(' ', end);
+            if (space > 0) end = space;
+            appendLine(lines, kinds, remaining.substring(0, end).trim(), kind);
+            remaining = remaining.substring(end).trim();
+        }
+    }
+
+    private static String findTrailerUrl(JSONObject meta) {
+        JSONArray a = meta == null ? null : meta.optJSONArray("trailers");
+        if (a != null) {
+            for (int i = 0; i < a.length(); i++) {
+                JSONObject j = a.optJSONObject(i);
+                if (j != null) {
+                    String u = safe(j.optString("url"));
+                    if (!u.isEmpty()) return u;
+                }
+            }
+        }
+        return "";
     }
 
     private void selectActiveSignalRow() {

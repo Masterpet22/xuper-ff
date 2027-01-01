@@ -5,10 +5,12 @@ import android.graphics.Paint;
 import android.graphics.RectF;
 import android.graphics.Typeface;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.regex.Pattern;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -30,11 +32,20 @@ final class DetailMeta {
     static final float ROW_Y = 162f;
     static final float ROW_H = 26f;
     static final float ROW_BASELINE = 181f;
-    static final float TAGLINE_Y = 208f;
+    static final float TAGLINE_Y = 206f;
+    static final float TAGLINE_SIZE = 15f;
     static final float MAX_ROW_WIDTH = 640f;
     static final float MAX_PILL_WIDTH = 148f;
-    static final int PLOT_Y_NORMAL = 222;
-    static final int PLOT_Y_WITH_TAGLINE = 236;
+    static final int PLOT_Y_NORMAL = 216;
+    static final int PLOT_Y_WITH_TAGLINE = 226;
+    static final int PLOT_LINE_STEP = 21;
+    static final float PLOT_WIDTH = 620f;
+    static final float PLOT_SIZE = 18f;
+    static final int CREDITS_Y_NORMAL = 284;
+    static final int CREDITS_Y_WITH_TAGLINE = 292;
+    static final float CREDITS_SIZE = 15f;
+    private static final int COMPACT_CAST_LIMIT = 3;
+    private static final Pattern WHITESPACE = Pattern.compile("[\\s\\p{Z}]+");
     private static final float TITLE_X = 52f;
     private static final float LOGO_BOTTOM = 150f;
     private static final float LOGO_MAX_WIDTH = 460f;
@@ -52,6 +63,10 @@ final class DetailMeta {
         int metadataSize, episodeCount;
         String portalLogo = "";
         String logoUrl = "";
+        String portalPlot = "";
+        String portalDirector = "";
+        String portalCastText = "";
+        final String[] portalCast = new String[COMPACT_CAST_LIMIT];
         final Paint measure = new Paint(Paint.ANTI_ALIAS_FLAG);
         boolean hasRating;
         String ratingText = "";
@@ -69,6 +84,10 @@ final class DetailMeta {
         String tagline = "";
         float taglineWidth;
         int plotY = PLOT_Y_NORMAL;
+        final String[] plotLines = {"", "", ""};
+        String creditsText = "";
+        float creditsWidth;
+        int creditsY = CREDITS_Y_NORMAL;
     }
 
     private DetailMeta() {}
@@ -83,8 +102,12 @@ final class DetailMeta {
         int metadataSize = meta == null ? 0 : meta.length();
         int episodeCount = episodes == null ? 0 : episodes.size();
         String portalLogo = meta != null && Tmdb.supports(item) ? meta.optString("logo", "") : "";
+        String portalPlot = meta == null ? "" : meta.optString("plot", "");
+        String portalDirector = meta == null ? "" : meta.optString("director", "");
+        boolean castChanged = updatePortalCast(st, meta);
         boolean logoChanged = st.item != item || st.summary != tmdb || !portalLogo.equals(st.portalLogo);
-        if (!logoChanged && st.metadata == meta && st.episodes == episodes
+        if (!logoChanged && !castChanged && portalPlot.equals(st.portalPlot) && portalDirector.equals(st.portalDirector)
+                && st.metadata == meta && st.episodes == episodes
                 && st.metadataSize == metadataSize && st.episodeCount == episodeCount) return false;
         if (logoChanged) {
             st.portalLogo = portalLogo;
@@ -97,7 +120,15 @@ final class DetailMeta {
         st.summary = tmdb;
         st.metadataSize = metadataSize;
         st.episodeCount = episodeCount;
-        if (item != null) rebuild(st, item, meta, episodes, tmdb);
+        st.portalPlot = portalPlot;
+        st.portalDirector = portalDirector;
+        if (item != null) {
+            rebuild(st, item, meta, episodes, tmdb);
+        } else {
+            Arrays.fill(st.plotLines, "");
+            st.creditsText = "";
+            st.creditsWidth = 0f;
+        }
         return true;
     }
 
@@ -136,13 +167,15 @@ final class DetailMeta {
         rect.set(TITLE_X, LOGO_BOTTOM - scaledHeight, TITLE_X + scaledWidth, LOGO_BOTTOM);
     }
 
-    static int draw(Cinema v, TvItem item) {
+    static void draw(Cinema v, TvItem item) {
+        if (item == null) return;
         Panels panels = Panels.states.get(v);
-        if (item == null || panels == null) return PLOT_Y_NORMAL;
-        State st = panels.detailMeta;
-        if (st.item != item) return PLOT_Y_NORMAL;
-        drawState(v, st);
-        return st.plotY;
+        State st = panels == null ? null : panels.detailMeta;
+        if (st == null || st.item != item) {
+            drawPlot(v, null, PLOT_Y_NORMAL);
+        } else {
+            drawState(v, st);
+        }
     }
 
     private static void drawState(Cinema v, State st) {
@@ -165,8 +198,29 @@ final class DetailMeta {
             v.text(st.pillTexts[i], px + 10f, ROW_BASELINE - 1f, 15f, WHITE, Float.POSITIVE_INFINITY, false);
         }
         if (!st.tagline.isEmpty()) {
-            v.box(START_X - 6f, TAGLINE_Y - 16f, st.taglineWidth + 14f, 22f, TAGLINE_BG, 5f);
-            v.text(st.tagline, START_X, TAGLINE_Y, 16f, DIM, Float.POSITIVE_INFINITY, false);
+            v.box(START_X - 6f, TAGLINE_Y - 14f, st.taglineWidth + 14f, 18f, TAGLINE_BG, 5f);
+            v.text(st.tagline, START_X, TAGLINE_Y, TAGLINE_SIZE, DIM, Float.POSITIVE_INFINITY, false);
+        }
+        drawPlot(v, st.plotLines, st.plotY);
+        if (!st.creditsText.isEmpty()) {
+            if (START_X + st.creditsWidth > BACKDROP_START_X) {
+                v.box(START_X - 6f, st.creditsY - 15f, st.creditsWidth + 14f, 20f, TAGLINE_BG, 5f);
+            }
+            v.text(st.creditsText, START_X, st.creditsY, CREDITS_SIZE, DIM, Float.POSITIVE_INFINITY, false);
+        }
+    }
+
+    private static void drawPlot(Cinema v, String[] lines, int y) {
+        if (lines == null || lines[0].isEmpty()) {
+            if (v.c != null && v.c.getDetailLoading()) {
+                v.text("Cargando información…", START_X, y, PLOT_SIZE, WHITE, Float.POSITIVE_INFINITY, false);
+            }
+            return;
+        }
+        for (String line : lines) {
+            if (line.isEmpty()) break;
+            v.text(line, START_X, y, PLOT_SIZE, WHITE, Float.POSITIVE_INFINITY, false);
+            y += PLOT_LINE_STEP;
         }
     }
 
@@ -231,13 +285,117 @@ final class DetailMeta {
             cursorX += pw + 8f;
         }
 
-        measure.setTextSize(16f);
+        measure.setTextSize(TAGLINE_SIZE);
         st.tagline = fitText(measure, tagline, MAX_ROW_WIDTH - 14f);
         st.taglineWidth = measure.measureText(st.tagline);
         st.plotY = st.tagline.isEmpty() ? PLOT_Y_NORMAL : PLOT_Y_WITH_TAGLINE;
+        st.creditsY = st.tagline.isEmpty() ? CREDITS_Y_NORMAL : CREDITS_Y_WITH_TAGLINE;
+
+        String localPlot = oneLine(st.portalPlot);
+        String tmdbPlot = tmdb == null ? "" : oneLine(tmdb.overview);
+        boolean preferTmdb = !tmdbPlot.isEmpty() && (tmdbPlot.length() > localPlot.length()
+            || localPlot.endsWith("…") || localPlot.endsWith("..."));
+        measure.setTextSize(PLOT_SIZE);
+        wrapPlot(measure, preferTmdb ? tmdbPlot : localPlot, st.plotLines);
+        measure.setTextSize(CREDITS_SIZE);
+        st.creditsText = buildCreditsLine(st, series, tmdb);
+        st.creditsWidth = measure.measureText(st.creditsText);
     }
 
-    private static String buildPrimaryLine(boolean series, boolean live, int year, int runtimeMin, int seasons, int episodes, boolean noGenres) {
+    private static boolean updatePortalCast(State st, JSONObject meta) {
+        JSONArray credits = meta == null ? null : meta.optJSONArray("cast");
+        String rawCast = credits == null && meta != null ? safe(meta.optString("cast", "")) : "";
+        String[] textNames = null;
+        if (!rawCast.isEmpty()) {
+            if (rawCast.equals(st.portalCastText)) return false;
+            if (rawCast.startsWith("[")) {
+                try {
+                    credits = new JSONArray(rawCast);
+                } catch (Exception ignored) {
+                    // Invalid local data falls back to the TMDB cast.
+                }
+            } else {
+                textNames = rawCast.split("[,;|]");
+            }
+        }
+        st.portalCastText = rawCast;
+        String[] names = st.portalCast;
+        int available = credits != null ? credits.length() : textNames != null ? textNames.length : 0;
+        int count = 0;
+        boolean changed = false;
+        for (int i = 0; i < available && count < names.length; i++) {
+            Object credit = credits != null ? credits.opt(i) : textNames[i];
+            String name = credit instanceof JSONObject ? safe(((JSONObject) credit).optString("name", ""))
+                : credit instanceof String ? safe((String) credit) : "";
+            if (name.isEmpty() || containsName(names, count, name)) continue;
+            changed |= !name.equals(names[count]);
+            names[count++] = name;
+        }
+        while (count < names.length && names[count] != null) {
+            names[count++] = null;
+            changed = true;
+        }
+        return changed;
+    }
+
+    private static boolean containsName(String[] names, int count, String name) {
+        for (int i = 0; i < count; i++) {
+            if (name.equalsIgnoreCase(names[i])) return true;
+        }
+        return false;
+    }
+
+    static String oneLine(String raw) {
+        String text = safe(raw);
+        return text.isEmpty() ? text : WHITESPACE.matcher(text).replaceAll(" ").trim();
+    }
+
+    private static void wrapPlot(Paint paint, String remaining, String[] lines) {
+        Arrays.fill(lines, "");
+        for (int i = 0; i < lines.length && !remaining.isEmpty(); i++) {
+            if (paint.measureText(remaining) <= PLOT_WIDTH) {
+                lines[i] = remaining;
+                break;
+            }
+            boolean last = i == lines.length - 1;
+            float width = last ? PLOT_WIDTH - paint.measureText("…") : PLOT_WIDTH;
+            int end = paint.breakText(remaining, true, width, null);
+            if (end > 0 && Character.isHighSurrogate(remaining.charAt(end - 1))) end--;
+            if (end == 0) break;
+            int space = remaining.lastIndexOf(' ', end);
+            if (space > 0) end = space;
+            String line = remaining.substring(0, end);
+            if (last) {
+                lines[i] = fitText(paint, line + "…", PLOT_WIDTH);
+                break;
+            }
+            lines[i] = line;
+            remaining = remaining.substring(end).trim();
+        }
+    }
+
+    private static String buildCreditsLine(State st, boolean series, Tmdb.Summary tmdb) {
+        String director = oneLine(st.portalDirector);
+        if (director.isEmpty() && tmdb != null) director = oneLine(tmdb.director);
+        String direction = director.isEmpty() ? "" : (series ? "Creación: " : "Dirección: ") + director;
+        List<String> actors = new ArrayList<>(COMPACT_CAST_LIMIT);
+        for (String actor : st.portalCast) addUnique(actors, oneLine(actor));
+        if (tmdb != null) {
+            for (String actor : tmdb.cast) {
+                if (actors.size() == COMPACT_CAST_LIMIT) break;
+                addUnique(actors, oneLine(actor));
+            }
+        }
+        if (actors.isEmpty()) return fitText(st.measure, direction, MAX_ROW_WIDTH);
+        String cast = "Reparto: " + String.join(", ", actors);
+        if (direction.isEmpty()) return fitText(st.measure, cast, MAX_ROW_WIDTH);
+        String castText = " · " + cast;
+        float directionWidth = Math.max(MAX_ROW_WIDTH / 2f, MAX_ROW_WIDTH - st.measure.measureText(castText));
+        direction = fitText(st.measure, direction, directionWidth);
+        return fitText(st.measure, direction + castText, MAX_ROW_WIDTH);
+    }
+
+    static String buildPrimaryLine(boolean series, boolean live, int year, int runtimeMin, int seasons, int episodes, boolean noGenres) {
         StringBuilder sb = new StringBuilder();
         if (year > 0) appendDot(sb, String.valueOf(year));
         if (live) {
@@ -271,7 +429,7 @@ final class DetailMeta {
         sb.append(part);
     }
 
-    private static double extractRating(JSONObject meta, Tmdb.Summary tmdb) {
+    static double extractRating(JSONObject meta, Tmdb.Summary tmdb) {
         double r = 0.0;
         if (meta != null) {
             r = meta.optDouble("rating", 0.0);
@@ -284,7 +442,7 @@ final class DetailMeta {
         return r;
     }
 
-    private static int extractYear(TvItem item, JSONObject meta, Tmdb.Summary tmdb) {
+    static int extractYear(TvItem item, JSONObject meta, Tmdb.Summary tmdb) {
         int y = item == null ? 0 : item.getYear();
         if (y < 1900 || y > 2100) y = 0;
         if (y == 0 && meta != null) {
@@ -296,7 +454,7 @@ final class DetailMeta {
         return y;
     }
 
-    private static int extractDurationMinutes(TvItem item, JSONObject meta, Tmdb.Summary tmdb) {
+    static int extractDurationMinutes(TvItem item, JSONObject meta, Tmdb.Summary tmdb) {
         int mins = 0;
         if (item != null && item.getDuration() > 0.0) {
             mins = (int) (item.getDuration() / 60.0);
@@ -348,7 +506,7 @@ final class DetailMeta {
         return val;
     }
 
-    private static int[] countEpisodes(List<TvItem> episodes) {
+    static int[] countEpisodes(List<TvItem> episodes) {
         if (episodes == null || episodes.isEmpty()) return new int[]{0, 0};
         Set<Integer> seasons = new HashSet<>();
         int count = 0;
@@ -362,12 +520,16 @@ final class DetailMeta {
         return new int[]{seasons.size(), count};
     }
 
-    private static List<String> extractGenres(JSONObject meta, Tmdb.Summary tmdb) {
+    static List<String> extractGenres(JSONObject meta, Tmdb.Summary tmdb) {
+        return extractGenres(meta, tmdb, 5);
+    }
+
+    static List<String> extractGenres(JSONObject meta, Tmdb.Summary tmdb, int limit) {
         List<String> out = new ArrayList<>();
         if (meta != null) {
             JSONArray arr = meta.optJSONArray("genres");
             if (arr != null) {
-                for (int i = 0; i < arr.length() && out.size() < 5; i++) {
+                for (int i = 0; i < arr.length() && out.size() < limit; i++) {
                     JSONObject o = arr.optJSONObject(i);
                     String g = o != null ? safe(o.optString("name")) : safe(arr.optString(i));
                     addUnique(out, g);
@@ -377,15 +539,46 @@ final class DetailMeta {
                 String joined = safe(meta.optString("genre"));
                 if (!joined.isEmpty()) {
                     String[] parts = joined.split("[,/·|]");
-                    for (int i = 0; i < parts.length && out.size() < 5; i++) {
+                    for (int i = 0; i < parts.length && out.size() < limit; i++) {
                         addUnique(out, safe(parts[i]));
                     }
                 }
             }
         }
-        if (out.isEmpty() && tmdb != null && tmdb.genres != null) {
-            for (int i = 0; i < tmdb.genres.length && out.size() < 5; i++) {
+        if (tmdb != null && tmdb.genres != null) {
+            for (int i = 0; i < tmdb.genres.length && out.size() < limit; i++) {
                 addUnique(out, safe(tmdb.genres[i]));
+            }
+        }
+        return out;
+    }
+
+    static List<String> extractFullCast(JSONObject meta, Tmdb.Summary tmdb, int limit) {
+        List<String> out = new ArrayList<>();
+        if (meta != null) {
+            JSONArray credits = meta.optJSONArray("cast");
+            String rawCast = credits == null ? safe(meta.optString("cast", "")) : "";
+            String[] textNames = null;
+            if (!rawCast.isEmpty()) {
+                if (rawCast.startsWith("[")) {
+                    try {
+                        credits = new JSONArray(rawCast);
+                    } catch (Exception ignored) {}
+                } else {
+                    textNames = rawCast.split("[,;|]");
+                }
+            }
+            int available = credits != null ? credits.length() : textNames != null ? textNames.length : 0;
+            for (int i = 0; i < available && out.size() < limit; i++) {
+                Object credit = credits != null ? credits.opt(i) : textNames[i];
+                String name = credit instanceof JSONObject ? safe(((JSONObject) credit).optString("name", ""))
+                    : credit instanceof String ? safe((String) credit) : "";
+                addUnique(out, oneLine(name));
+            }
+        }
+        if (tmdb != null && tmdb.cast != null) {
+            for (int i = 0; i < tmdb.cast.length && out.size() < limit; i++) {
+                addUnique(out, oneLine(tmdb.cast[i]));
             }
         }
         return out;
@@ -399,14 +592,14 @@ final class DetailMeta {
         list.add(value);
     }
 
-    private static String extractTagline(JSONObject meta, Tmdb.Summary tmdb) {
+    static String extractTagline(JSONObject meta, Tmdb.Summary tmdb) {
         String t = meta == null ? "" : safe(meta.optString("tagline"));
         if (t.isEmpty() && tmdb != null) t = safe(tmdb.tagline);
         if ("null".equalsIgnoreCase(t)) return "";
         return t.replace('\n', ' ').replace('\r', ' ').trim();
     }
 
-    private static String fitText(Paint paint, String text, float maxWidth) {
+    static String fitText(Paint paint, String text, float maxWidth) {
         if (maxWidth <= 0f || text.isEmpty()) return "";
         if (paint.measureText(text) <= maxWidth) return text;
         float prefixWidth = maxWidth - paint.measureText("…");

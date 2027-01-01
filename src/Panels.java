@@ -571,8 +571,8 @@ public final class Panels {
             String second=trailer(v.c).isEmpty()?"Tráiler no disponible":"Ver tráiler";
             boolean history=inHistory(v.c,d);
             if(Tmdb.supports(d))return history
-                ?new String[]{first,second,"Quitar de Continuar viendo",Tmdb.INFO,"Volver"}
-                :new String[]{first,second,Tmdb.INFO,"Volver"};
+                ?new String[]{first,second,"Quitar de Continuar viendo",Modals.INFO_CAST,"Volver"}
+                :new String[]{first,second,Modals.INFO_CAST,"Volver"};
             if(history)return new String[]{first,second,"Quitar de Continuar viendo","Volver"};
             return new String[]{first,second,"Volver"};
         }
@@ -602,7 +602,7 @@ public final class Panels {
                 if(i==0){if("series".equals(d.getKind()))c.playRandomEpisodeOfSeries(d);else{lastDownloadItem=d;c.probeDownload(d);}}
                 else if(i==1&&!trailer(c).isEmpty())c.trailer(trailer(c));
                 else if(i==2&&inHistory(c,d)){c.hide(d);c.setNotice("Quitado de Continuar viendo.");}
-                else if(Tmdb.supports(d)&&i==(inHistory(c,d)?3:2))Tmdb.show(v,d);
+                else if(Tmdb.supports(d)&&i==(inHistory(c,d)?3:2))modals.openInfoCast(v,d,appVersion);
             }
             details=false;index=0;return;
         }

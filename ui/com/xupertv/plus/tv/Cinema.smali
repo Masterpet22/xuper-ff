@@ -1959,37 +1959,7 @@
 
     .line 561
     :cond_a
-    invoke-static {p0, v8}, Lcom/xupertv/plus/tv/DetailMeta;->draw(Lcom/xupertv/plus/tv/Cinema;Lcom/xupertv/plus/tv/TvItem;)I
-
-    move-result v6
-
-    iget-object v1, p0, Lcom/xupertv/plus/tv/Cinema;->c:Lcom/xupertv/plus/tv/NativeTvController;
-
-    invoke-virtual {v1}, Lcom/xupertv/plus/tv/NativeTvController;->getDetailLoading()Z
-
-    move-result v1
-
-    if-eqz v1, :cond_b
-
-    const-string v1, "Cargando informaci\u00f3n\u2026"
-
-    goto :goto_8
-
-    :cond_b
-    const-string v1, ""
-
-    :goto_8
-    const-string v2, "plot"
-
-    invoke-virtual {v9, v2, v1}, Lorg/json/JSONObject;->optString(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
-
-    move-result-object v1
-
-    const/16 v3, 0x36
-
-    const/16 v9, 0x235
-
-    invoke-virtual {p0, v1, v3, v6, v9}, Lcom/xupertv/plus/tv/Cinema;->plot(Ljava/lang/String;III)V
+    invoke-static {p0, v8}, Lcom/xupertv/plus/tv/DetailMeta;->draw(Lcom/xupertv/plus/tv/Cinema;Lcom/xupertv/plus/tv/TvItem;)V
 
     .line 562
     invoke-virtual {p0}, Lcom/xupertv/plus/tv/Cinema;->resume()Lcom/xupertv/plus/tv/TvItem;
@@ -1998,7 +1968,7 @@
 
     if-eqz v1, :cond_c
 
-    const/high16 v2, 0x438a0000    # 276.0f
+    const/high16 v2, 0x43980000    # 304.0f
 
     const/high16 v3, 0x43be0000    # 380.0f
 
@@ -2104,6 +2074,8 @@
     move v11, v12
 
     :cond_10
+    const/16 v9, 0x235    # 565
+
     invoke-virtual {p0, v1, v9, v11}, Lcom/xupertv/plus/tv/Cinema;->row(Ljava/util/List;IZ)V
 
     .line 566
@@ -2114,9 +2086,9 @@
     :cond_12
     aget-object v1, v6, v7
 
-    mul-int/lit8 v2, v7, 0x36
+    mul-int/lit8 v2, v7, 0x32    # 50
 
-    add-int/lit16 v3, v2, 0x128
+    add-int/lit16 v3, v2, 0x13e    # 318
 
     iget v2, p0, Lcom/xupertv/plus/tv/Cinema;->r:I
 

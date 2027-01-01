@@ -540,6 +540,7 @@ public class JSONArray {
         list.addAll(((JSONArray) parsed).list);
     }
     public int length() { return list.size(); }
+    public Object opt(int i) { return i >= 0 && i < list.size() ? list.get(i) : null; }
     public JSONObject optJSONObject(int i) {
         if (i < 0 || i >= list.size()) return null;
         Object o = list.get(i);
@@ -854,6 +855,7 @@ class MockItem extends TvItem {
     String kind, name, key, poster, id = "", seriesId = "", category = "", quality = "", originalName = "";
     boolean episode;
     int season, number, year;
+    double duration;
     MockItem(String k, String n, String keyVal) { kind = k; name = n; key = keyVal; id = keyVal; }
     MockItem(String k, String n, String keyVal, boolean ep, int s, int num) {
         kind = k; name = n; key = keyVal; id = keyVal; episode = ep; season = s; number = num;
@@ -871,6 +873,7 @@ class MockItem extends TvItem {
     int getSeason() { return season; }
     int getNumber() { return number; }
     int getYear() { return year; }
+    double getDuration() { return duration; }
 }
 
 class MockCtrl extends NativeTvController {
@@ -878,6 +881,7 @@ class MockCtrl extends NativeTvController {
     String modal = "", trailerId = "", state = "playing", sportsError = "";
     JSONObject prefs, meta, download;
     boolean multiActive = false;
+    boolean detailLoading = false;
     int audioSlot = 0;
     double pos = 10.0, dur = 120.0;
     List<JSONObject> events = new ArrayList<>();
@@ -900,6 +904,7 @@ class MockCtrl extends NativeTvController {
     List<String> pinCalls = new ArrayList<>();
     List<String> unlockCalls = new ArrayList<>();
     List<String> recordingCalls = new ArrayList<>();
+    List<String> trailerCalls = new ArrayList<>();
     String diagnostics = "", catalogMessage = "", sportsActiveTitle = "";
     boolean catalogReady = true;
     int networkTestCalls = 0;
@@ -923,6 +928,7 @@ class MockCtrl extends NativeTvController {
     void back() {}
     MainActivity getHost() { return host; }
     TvItem getDetail() { return detail; }
+    boolean getDetailLoading() { return detailLoading; }
     TvItem getPlayer() { return player; }
     String getModal() { return modal; }
     String getTrailerId() { return trailerId; }
@@ -965,7 +971,7 @@ class MockCtrl extends NativeTvController {
     void setDownload(JSONObject j) { download = j; }
     List<TvItem> randomSeriesPool() { return Collections.emptyList(); }
     void probeDownload(TvItem t) { probeCalls.add(t == null ? "" : t.getKey()); }
-    void trailer(String s) {}
+    void trailer(String s) { trailerCalls.add(s); }
     void control(String s, Object v) {
         controlCalls.add(s + "=" + v);
         if ("pause".equals(s) && v instanceof Boolean) state = ((Boolean) v) ? "paused" : "playing";
@@ -1612,21 +1618,22 @@ public class SuiteTv {
         Panels.of(v).select(v);
         assert Panels.of(v).sub == 0 && Panels.of(v).index == 0 && ctrl.logoutCalls == 1;
 
-        // Quitar de Continuar viendo en opciones de detalle
+        // Quitar de Continuar viendo y abrir panel Cinema "Información y reparto" en opciones de detalle
         MockItem histMovie = new MockItem("movie", "Peli Historial", "mov-h1");
         ctrl.detail = histMovie;
         ctrl.histItems.clear();
         Panels.details(v);
-        assert Panels.of(v).menu(v).length == 4 && Tmdb.INFO.equals(Panels.of(v).menu(v)[2]);
+        assert Panels.of(v).menu(v).length == 4 && Modals.INFO_CAST.equals(Panels.of(v).menu(v)[2]);
         Panels.of(v).index = 2;
         Panels.of(v).select(v);
-        assert "Configurar TMDB".equals(android.app.AlertDialog.lastTitle);
+        assert "info-cast".equals(Panels.of(v).modals.active);
         assert !Panels.of(v).details;
+        Panels.of(v).modals.close(v);
         ctrl.histItems.add(histMovie);
         Panels.details(v);
         String[] detailMenu = Panels.of(v).menu(v);
         assert detailMenu.length == 5 && "Quitar de Continuar viendo".equals(detailMenu[2]);
-        assert Tmdb.INFO.equals(detailMenu[3]);
+        assert Modals.INFO_CAST.equals(detailMenu[3]);
         ctrl.hiddenKeys.clear();
         ctrl.controlCalls.clear();
         Panels.of(v).index = 2;
@@ -2892,6 +2899,75 @@ public class SuiteTv {
         assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN));
         assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER));
         assert ctrl.playedCalls.contains("sig-2") && !p.modals.isOpen();
+
+        // 9. Panel Cinema "Información y reparto" (info-cast): apertura, refresco TMDB, scroll y Ver tráiler
+        MockItem infoMovie = new MockItem("movie", "Película Épica", "mov-info-1");
+        infoMovie.year = 2024;
+        infoMovie.duration = 7500.0;
+        ctrl.detail = infoMovie;
+        ctrl.histItems.clear();
+        ctrl.trailerCalls.clear();
+        ctrl.meta = new JSONObject()
+            .put("plot", "Sinopsis breve inicial…")
+            .put("trailers", new JSONArray().put(new JSONObject().put("url", "https://youtu.be/demo123")));
+        Tmdb.putCachedForTest(infoMovie, null, null);
+        v.page = "detail";
+        Panels.update(v);
+        Panels.details(v);
+        String[] optsMenu = p.menu(v);
+        assert optsMenu.length == 4 && Modals.INFO_CAST.equals(optsMenu[2]);
+        p.index = 2;
+        p.select(v);
+        assert "info-cast".equals(p.modals.active) && !p.modals.infoHasTmdb;
+        assert "https://youtu.be/demo123".equals(p.modals.infoTrailerUrl);
+        v.drawnTexts.clear();
+        assert Panels.draw(v, canvas);
+        boolean sawInfoTitle = false, sawTrailerBtn = false;
+        for (String s : v.drawnTexts) {
+            if ("Película Épica".equals(s)) sawInfoTitle = true;
+            if ("Ver tráiler".equals(s)) sawTrailerBtn = true;
+        }
+        assert sawInfoTitle && sawTrailerBtn;
+
+        // Refresco en vivo al completarse Tmdb.prefetch con sinopsis extensa y reparto completo
+        String longOverview = "Una expedición científica cruza la cordillera más remota del continente para descifrar una señal misteriosa transmitida desde las profundidades del glaciar. "
+            + "Durante el recorrido deberán superar tormentas extremas, fallos técnicos y dilemas éticos mientras descubren que el mensaje revela un pasado oculto capaz de cambiar la historia moderna para siempre. "
+            + "Cada miembro del equipo enfrenta sus propios límites físicos y emocionales en una carrera contrarreloj antes de que llegue el invierno polar.";
+        String[] fullCast = {"Actor Uno", "Actor Dos", "Actor Tres", "Actor Cuatro", "Actor Cinco", "Actor Seis", "Actor Siete", "Actor Ocho", "Actor Nueve", "Actor Diez"};
+        Tmdb.Summary richSum = new Tmdb.Summary(
+            8.3, 2500, 2024, 125, 0, 0,
+            new String[]{"Ciencia ficción", "Aventura", "Drama", "Misterio"},
+            "El silencio guarda la respuesta.", "",
+            longOverview, "Elena Gómez", fullCast, "Epic Movie Original", "2024-11-15"
+        );
+        Tmdb.putCachedForTest(infoMovie, "ok", richSum);
+        Panels.update(v);
+        assert p.modals.infoHasTmdb && p.modals.infoHasRating && "★ 8.3".equals(p.modals.infoRatingText);
+        assert p.modals.infoLines.size() > Modals.INFO_VISIBLE;
+        String joinedInfo = String.join("\\n", p.modals.infoLines);
+        assert joinedInfo.contains("Elena Gómez") && joinedInfo.contains("Actor Diez") && joinedInfo.contains("Epic Movie Original");
+        assert joinedInfo.contains("Ciencia ficción") && joinedInfo.contains("Misterio");
+        assert p.modals.scroll == 0 && !p.modals.scrollLabel.isEmpty();
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN));
+        assert p.modals.scroll == 1;
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_UP));
+        assert p.modals.scroll == 0;
+        v.drawnTexts.clear();
+        assert Panels.draw(v, canvas);
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT));
+        assert p.modals.index == 1; // Cerrar
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_LEFT));
+        assert p.modals.index == 0; // Ver tráiler
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER));
+        assert !p.modals.isOpen() && ctrl.trailerCalls.contains("https://youtu.be/demo123");
+
+        // Sin tráiler: solo botón Cerrar y cierre con Atrás
+        ctrl.meta = new JSONObject().put("plot", "Solo sinopsis local.");
+        p.modals.openInfoCast(v, infoMovie, "2.4p3");
+        assert "info-cast".equals(p.modals.active) && p.modals.infoTrailerUrl.isEmpty();
+        assert Panels.key(v, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK));
+        assert !p.modals.isOpen();
+        Tmdb.putCachedForTest(infoMovie, null, null);
     }
 
     static void testTmdb() throws Exception {
@@ -2924,16 +3000,56 @@ public class SuiteTv {
 
         Tmdb.Summary series = Tmdb.extractSummary(show, true);
         assert series.year == 2023 && series.seasons == 2 && series.episodes == 16 && series.runtime == 0;
+        assert "Entretenimiento televisivo.".equals(series.overview) && "Ana".equals(series.director);
+        assert Arrays.equals(series.cast, new String[]{"José"});
+        assert "The Series".equals(series.originalTitle) && "2023-04-30".equals(series.releaseDate);
+        JSONArray cast = new JSONArray().put(new JSONObject()).put(null);
+        for (int i = 0; i < 15; i++) cast.put(new JSONObject().put("name", "Actor " + i));
         JSONObject movie = new JSONObject().put("release_date", "2018-11-08").put("runtime", 86)
             .put("vote_count", 200).put("vote_average", 7.4).put("tagline", "Una Navidad diferente")
             .put("genres", new JSONArray().put(new JSONObject().put("name", "Animación"))
-                .put(new JSONObject().put("name", "Comedia")));
+                .put(new JSONObject().put("name", "Comedia")))
+            .put("original_title", "Original Film").put("overview", "Primer párrafo.\\nSegundo párrafo.")
+            .put("credits", new JSONObject().put("cast", cast).put("crew", new JSONArray()
+                .put(new JSONObject().put("job", "Writer").put("name", "Guionista"))
+                .put(new JSONObject().put("job", "Director").put("name", "Luz"))
+                .put(new JSONObject().put("job", "Director").put("name", "Paz"))));
         Tmdb.Summary summary = Tmdb.extractSummary(movie, false);
         assert summary.year == 2018 && summary.runtime == 86 && summary.rating == 7.4 && summary.voteCount == 200;
         assert summary.seasons == 0 && summary.episodes == 0;
         assert Arrays.equals(summary.genres, new String[]{"Animación", "Comedia"});
         assert "Una Navidad diferente".equals(summary.tagline);
         assert summary.logoUrl.isEmpty();
+        assert "Primer párrafo.\\nSegundo párrafo.".equals(summary.overview);
+        assert "Luz, Paz".equals(summary.director) && "Original Film".equals(summary.originalTitle);
+        assert "2018-11-08".equals(summary.releaseDate) && summary.cast.length == 12;
+        for (int i = 0; i < summary.cast.length; i++) assert ("Actor " + i).equals(summary.cast[i]);
+        assert Tmdb.describe(movie, false).contains("Dirección: Luz, Paz");
+        Tmdb.Summary legacy = new Tmdb.Summary(0, 0, 0, 0, 0, 0, null, null, null);
+        assert legacy.overview.isEmpty() && legacy.director.isEmpty() && legacy.cast.length == 0;
+    }
+
+    static void testTmdbInFlight() throws Exception {
+        MockItem movie = new MockItem("movie", "Una película", "active-movie");
+        MockItem sameTitle = new MockItem("movie", "UNA PELÍCULA", "other-catalog-id");
+        MockItem series = new MockItem("series", "Una película", "same-series");
+        assert !Tmdb.isInFlight(null) && !Tmdb.isInFlight(movie);
+        java.lang.reflect.Field pending = Tmdb.class.getDeclaredField("IN_FLIGHT");
+        java.lang.reflect.Field cache = Tmdb.class.getDeclaredField("CACHE");
+        pending.setAccessible(true);
+        cache.setAccessible(true);
+        @SuppressWarnings("unchecked") Map<String, Object> prefetches = (Map<String, Object>) pending.get(null);
+        String key = Tmdb.cacheKey(movie);
+        synchronized (cache.get(null)) {
+            prefetches.put(key, new Object());
+            try {
+                assert Tmdb.isInFlight(movie) && Tmdb.isInFlight(sameTitle);
+                assert !Tmdb.isInFlight(series);
+            } finally {
+                prefetches.remove(key);
+            }
+        }
+        assert !Tmdb.isInFlight(movie);
     }
 
     static void testTmdbLogo() throws Exception {
@@ -3009,7 +3125,8 @@ public class SuiteTv {
             assert state.pillWidths[i] <= DetailMeta.MAX_PILL_WIDTH;
             assert state.pillXs[i] + state.pillWidths[i] <= DetailMeta.START_X + DetailMeta.MAX_ROW_WIDTH;
         }
-        assert DetailMeta.draw(v, movie) == DetailMeta.PLOT_Y_WITH_TAGLINE;
+        DetailMeta.draw(v, movie);
+        assert state.plotY == DetailMeta.PLOT_Y_WITH_TAGLINE;
         assert v.drawnTexts.containsAll(Arrays.asList("★ 8.4", "2019 · 86 min", "Una Navidad diferente"));
 
         MockItem series = new MockItem("series", "Serie de prueba", "meta-series");
@@ -3051,6 +3168,127 @@ public class SuiteTv {
         assert prefetches[0] == 4;
         Tmdb.putCachedForTest(movie, null, null);
         Tmdb.putCachedForTest(series, null, null);
+    }
+
+    static void testDetailSynopsis() throws Exception {
+        DetailMeta.State state = new DetailMeta.State();
+        MockItem movie = new MockItem("movie", "Película de prueba", "plot-movie");
+        String overview = String.join(" ", Collections.nCopies(25, "Un viaje para volver a casa."));
+        Tmdb.Summary summary = new Tmdb.Summary(0, 0, 0, 0, 0, 0, null, "", "",
+            overview, "Dirección TMDB", new String[]{"Eva", "Luis", "Nora", "Iván"}, "", "");
+        JSONObject local = new JSONObject().put("plot", "Una vista parcial...").put("director", "Cineasta local");
+        assert DetailMeta.resolve(state, movie, local, null, summary);
+        assert !DetailMeta.resolve(state, movie, local, null, summary);
+        assert !state.plotLines[0].isEmpty() && !state.plotLines[1].isEmpty();
+        assert !state.plotLines[0].endsWith("…") && !state.plotLines[1].endsWith("…") && state.plotLines[2].endsWith("…");
+        String visible = String.join(" ", state.plotLines);
+        assert overview.startsWith(visible.substring(0, visible.length() - 1));
+        android.graphics.Paint paint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        paint.setTextSize(DetailMeta.PLOT_SIZE);
+        for (String line : state.plotLines) assert paint.measureText(line) <= DetailMeta.PLOT_WIDTH;
+        assert "Dirección: Cineasta local · Reparto: Eva, Luis, Nora".equals(state.creditsText);
+
+        local.put("cast", new JSONArray().put("Mara").put("Eva"));
+        assert DetailMeta.resolve(state, movie, local, null, summary);
+        assert "Dirección: Cineasta local · Reparto: Mara, Eva, Luis".equals(state.creditsText);
+
+        JSONArray localCast = new JSONArray().put("Mara").put(new JSONObject().put("name", "Sofía"))
+            .put("MARA").put(null).put("Álex").put("Yara");
+        local.put("cast", localCast);
+        assert DetailMeta.resolve(state, movie, local, null, summary);
+        assert "Dirección: Cineasta local · Reparto: Mara, Sofía, Álex".equals(state.creditsText);
+        localCast.remove(0);
+        localCast.put("Otra persona");
+        assert DetailMeta.resolve(state, movie, local, null, summary);
+        assert "Dirección: Cineasta local · Reparto: Sofía, MARA, Álex".equals(state.creditsText);
+        local.put("director", String.join(" ", Collections.nCopies(20, "Cineasta")));
+        assert DetailMeta.resolve(state, movie, local, null, summary);
+        assert state.creditsText.contains(" · Reparto:") && state.creditsWidth <= DetailMeta.MAX_ROW_WIDTH;
+
+        local.put("director", "Cineasta local").put("cast", "Nico, Eva; Mónica");
+        assert DetailMeta.resolve(state, movie, local, null, summary);
+        assert "Dirección: Cineasta local · Reparto: Nico, Eva, Mónica".equals(state.creditsText);
+        local.put("cast", new JSONArray().put("Raúl").put("Eva").toString());
+        assert DetailMeta.resolve(state, movie, local, null, summary);
+        assert "Dirección: Cineasta local · Reparto: Raúl, Eva, Luis".equals(state.creditsText);
+        local.put("cast", "[");
+        assert DetailMeta.resolve(state, movie, local, null, summary);
+        assert "Dirección: Cineasta local · Reparto: Eva, Luis, Nora".equals(state.creditsText);
+
+        MockItem series = new MockItem("series", "Serie de prueba", "plot-series");
+        Tmdb.Summary seriesSummary = new Tmdb.Summary(0, 0, 0, 0, 0, 0, null, "", "",
+            "Un relato breve.\\nDos voces.", "Ana", null, "", "");
+        JSONObject seriesMeta = new JSONObject().put("plot", "Una versión local mucho más larga pero que se corta…");
+        assert DetailMeta.resolve(state, series, seriesMeta, null, seriesSummary);
+        assert "Un relato breve. Dos voces.".equals(state.plotLines[0]);
+        assert state.plotLines[1].isEmpty() && state.plotLines[2].isEmpty();
+        assert "Creación: Ana".equals(state.creditsText);
+        seriesMeta.put("plot", "La sinopsis completa del portal, con más información sobre esta serie.");
+        assert DetailMeta.resolve(state, series, seriesMeta, null, seriesSummary);
+        assert seriesMeta.optString("plot").equals(String.join(" ", state.plotLines).trim());
+
+        assert DetailMeta.resolve(state, movie, null, null, null);
+        assert Arrays.equals(state.plotLines, new String[]{"", "", ""});
+        assert state.creditsText.isEmpty() && state.creditsWidth == 0f;
+    }
+
+    static void testDetailDrawing() throws Exception {
+        MockCtrl ctrl = new MockCtrl();
+        List<Float> baselines = new ArrayList<>();
+        List<Float> sizes = new ArrayList<>();
+        List<Integer> colors = new ArrayList<>();
+        List<Float> boxBottoms = new ArrayList<>();
+        MockCinema v = new MockCinema(ctrl) {
+            @Override void text(String text, float x, float y, float size, int color, float width, boolean bold) {
+                super.text(text, x, y, size, color, width, bold);
+                baselines.add(y);
+                sizes.add(size);
+                colors.add(color);
+            }
+            @Override void box(float x, float y, float w, float h, int color, float radius) {
+                boxBottoms.add(y + h);
+            }
+        };
+        MockItem movie = new MockItem("movie", "Película", "layout-movie");
+        ctrl.detailLoading = true;
+        DetailMeta.draw(v, movie);
+        assert v.drawnTexts.equals(Arrays.asList("Cargando información…"));
+        assert baselines.equals(Arrays.asList(216f));
+
+        DetailMeta.State state = Panels.of(v).detailMeta;
+        JSONObject local = new JSONObject().put("plot", String.join(" ", Collections.nCopies(20, "Un viaje a la estación.")))
+            .put("director", "Cineasta del equipo internacional")
+            .put("cast", new JSONArray().put("Primera actriz").put("Segundo actor").put("Tercera actriz"));
+        assert DetailMeta.resolve(state, movie, local, null, null);
+        v.drawnTexts.clear(); baselines.clear(); sizes.clear(); colors.clear();
+        DetailMeta.draw(v, movie);
+        assert v.drawnTexts.subList(1, 4).equals(Arrays.asList(state.plotLines));
+        assert v.drawnTexts.get(4).equals(state.creditsText);
+        assert baselines.subList(1, 5).equals(Arrays.asList(216f, 237f, 258f, 284f));
+        assert boxBottoms.equals(Arrays.asList(289f));
+
+        local.put("tagline", "Una aventura en familia");
+        assert DetailMeta.resolve(state, movie, local, null, null);
+        v.drawnTexts.clear(); baselines.clear(); sizes.clear(); colors.clear(); boxBottoms.clear();
+        DetailMeta.draw(v, movie);
+        assert v.drawnTexts.get(1).equals("Una aventura en familia");
+        assert v.drawnTexts.subList(2, 5).equals(Arrays.asList(state.plotLines));
+        assert baselines.subList(1, 6).equals(Arrays.asList(206f, 226f, 247f, 268f, 292f));
+        assert sizes.subList(1, 6).equals(Arrays.asList(15f, 18f, 18f, 18f, 15f));
+        assert colors.subList(1, 6).equals(Arrays.asList(DetailMeta.DIM, DetailMeta.WHITE, DetailMeta.WHITE,
+            DetailMeta.WHITE, DetailMeta.DIM));
+        assert boxBottoms.equals(Arrays.asList(210f, 297f));
+
+        local.put("plot", "").put("director", "Ana").put("cast", new JSONArray());
+        assert DetailMeta.resolve(state, movie, local, null, null);
+        v.drawnTexts.clear(); baselines.clear(); boxBottoms.clear();
+        DetailMeta.draw(v, movie);
+        assert v.drawnTexts.equals(Arrays.asList("Película", "Una aventura en familia", "Cargando información…", "Dirección: Ana"));
+        assert baselines.get(2) == 226f && boxBottoms.equals(Arrays.asList(210f));
+        ctrl.detailLoading = false;
+        v.drawnTexts.clear();
+        DetailMeta.draw(v, movie);
+        assert !v.drawnTexts.contains("Cargando información…");
     }
 
     static void testDetailTitle() throws Exception {
@@ -3170,8 +3408,11 @@ public class SuiteTv {
         testMemoryGuard();
         testPosterLoader();
         testTmdb();
+        testTmdbInFlight();
         testTmdbLogo();
         testDetailMeta();
+        testDetailSynopsis();
+        testDetailDrawing();
         testDetailTitle();
         testTmdbSharedCredential();
         testPanels();
@@ -3193,8 +3434,9 @@ def verify_bytecode(out_dir: Path) -> None:
     javap_detail = subprocess.check_output(
         ["javap", "-s", "-c", "-p", str(out_dir / "com/xupertv/plus/tv/DetailMeta.class")], encoding="latin-1"
     )
-    detail_draw = javap_detail.split("static int draw(", 1)[1].split("\n\n", 1)[0]
+    detail_draw = javap_detail.split("static void draw(", 1)[1].split("\n\n", 1)[0]
     detail_draw_state = javap_detail.split("static void drawState(", 1)[1].split("\n\n", 1)[0]
+    plot_draw = javap_detail.split("static void drawPlot(", 1)[1].split("\n\n", 1)[0]
     title_draw = javap_detail.split("static void drawTitle(", 1)[1].split("\n\n", 1)[0]
     logo_draw = javap_detail.split("static boolean drawLogo(", 1)[1].split("\n\n", 1)[0]
     title_descriptor = re.search(r"descriptor: (\S+)", title_draw)[1]
@@ -3203,8 +3445,14 @@ def verify_bytecode(out_dir: Path) -> None:
     assert "Cinema;->title(" not in cinema_detail
     assert "PosterLoader.getCached:" in title_draw and "PosterLoader.get:" not in title_draw
     descriptor = re.search(r"descriptor: (\S+)", detail_draw)[1]
-    assert f"Lcom/xupertv/plus/tv/DetailMeta;->draw{descriptor}" in cinema_code
-    for body in (detail_draw, detail_draw_state, title_draw, logo_draw):
+    episode_block, detail_block = cinema_detail.split("\n    :cond_a\n", 1)
+    assert "if-eqz v1, :cond_a" in episode_block
+    assert f"Lcom/xupertv/plus/tv/DetailMeta;->draw{descriptor}" in detail_block
+    assert "Cinema;->plot(" not in cinema_detail
+    assert "const/high16 v2, 0x43980000" in detail_block
+    assert "mul-int/lit8 v2, v7, 0x32" in detail_block and "add-int/lit16 v3, v2, 0x13e" in detail_block
+    assert "const/high16 v3, 0x44090000" in detail_block and "const/16 v9, 0x235" in detail_block
+    for body in (detail_draw, detail_draw_state, plot_draw, title_draw, logo_draw):
         assert not re.search(r"^\s*\d+:\s+(?:new|newarray|anewarray|multianewarray)\b", body, re.M), body
         assert not re.search(r"//.*(?:rebuild|resolve|prefetch|cachedSummary)", body), body
     cinema_refs = set(re.findall(r"com/xupertv/plus/tv/Cinema\.([\w$]+):([^\s]+)", javap_panels))
@@ -3317,6 +3565,7 @@ def verify_bytecode(out_dir: Path) -> None:
         "private void drawRecord(com.xupertv.plus.tv.Cinema);",
         "private void drawRecordDelete(com.xupertv.plus.tv.Cinema);",
         "private void drawSignals(com.xupertv.plus.tv.Cinema);",
+        "private void drawInfoCast(com.xupertv.plus.tv.Cinema);",
     ):
         start_idx = javap_modals.index(mname)
         end_idx = javap_modals.find("\n\n", start_idx)

@@ -8,7 +8,7 @@ Aprovechar al máximo los metadatos de TMDB que la aplicación **ya descarga en 
 
 - [x] **1. Franja de metadatos enriquecida bajo el título** — **Completada** (`2.4p1`, `versionCode 38`)
 - [x] **2. Logo oficial de título de TMDB (`logo`) con respaldo tipográfico** — **Completada** (`2.4p2`, `versionCode 39`)
-- [ ] **3. Sinopsis completa + panel *"Información y reparto"* en Cinema** — *Pendiente*
+- [x] **3. Sinopsis completa + panel *"Información y reparto"* en Cinema** — **Completada** (`2.4p3`, `versionCode 40`)
 - [ ] **4. Mejor contraste del *backdrop* y progreso en *Continuar viendo*** — *Pendiente*
 - [ ] **5. Detalle enriquecido del episodio enfocado en *Temporadas y episodios*** — *Pendiente*
 
@@ -39,10 +39,11 @@ Aprovechar al máximo los metadatos de TMDB que la aplicación **ya descarga en 
 
 ## 3. Sinopsis completa + panel *"Información y reparto"* en Cinema
 
-**Estado:** Pendiente
+**Estado:** Completada en `2.4p3` (`versionCode 40`) y validada en Fire TV físico ([ver cierre en `plan_de_desarrollo.md`](plan_de_desarrollo.md)).
 
-- [ ] **En la ficha principal**: ampliar el bloque de `plot` a 3 líneas limpias y mostrar debajo una línea compacta con **Dirección** (`director`) y los primeros 3–4 nombres del **reparto** (`cast`).
-- [ ] **En `Modals.java`**: añadir una vista desplazable (`↑ ↓`) accesible desde la ficha o `Más opciones` con sinopsis íntegra, director/creador, reparto completo, todos los géneros, año, duración, calificación TMDB y botón directo **Ver tráiler** cuando `trailers` contenga URL.
+- [x] Preparar hasta tres líneas de sinopsis y los créditos compactos a partir de los metadatos del portal y de TMDB.
+- [x] **En la ficha principal**: mostrar hasta tres líneas de sinopsis y una línea compacta con **Dirección** o **Creación** y hasta tres nombres del **reparto**, con espacio para la barra de progreso y los botones.
+- [x] **En `Modals.java`**: añadir una vista desplazable (`↑ ↓`) accesible desde la ficha o `Más opciones` con sinopsis íntegra, director/creador, reparto completo, todos los géneros, año, duración, calificación TMDB y botón directo **Ver tráiler** cuando `trailers` contenga URL.
 
 ---
 

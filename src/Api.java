@@ -35,6 +35,7 @@ class NativeTvController {
  native void back();
  native MainActivity getHost();
  native TvItem getDetail();native TvItem getPlayer();native String getModal();native String getTrailerId();
+ native boolean getDetailLoading();
  native JSONObject getPrefs();native JSONObject getMetadata();native void setModal(String key);native void setModalData(JSONObject j);
  native void setRoute(String s);native void setting(String k,Object v);native void navigate(String s);
  native void openMultiScreen(TvItem t); native void reloadLibrary();native List<JSONObject> getSportsEvents();native List<JSONObject> getSportsChannels();native List<JSONObject> getSportsChannelGroups();native boolean getSportsLoading();native boolean getSportsChannelsLoading();native String getSportsError();native void ensureSportsCatalog(boolean f,boolean s);native void openSportsEvent(JSONObject j);native void openSportsChannel(JSONObject j);native void loadSportsChannelGroup(JSONObject j,boolean f);native List<JSONObject> getRecords();native void recording(String a,JSONObject j);native void random(String s,boolean b);native void playRandomEpisodeOfSeries(TvItem t);native JSONObject getDownload();native void setDownload(JSONObject j);native List<TvItem> randomSeriesPool();native void probeDownload(TvItem t);native void trailer(String s);

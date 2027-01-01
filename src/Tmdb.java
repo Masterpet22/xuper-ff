@@ -20,12 +20,10 @@ import java.net.URL;
 import java.net.URLEncoder;
 import java.text.Normalizer;
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -44,7 +42,7 @@ final class Tmdb {
     private static final int MAX_RESPONSE = 512 * 1024;
     private static final long CACHE_AGE = 24L * 60 * 60 * 1000;
     private static final long MISS_AGE = 10L * 60 * 1000;
-    private static final String[] NO_GENRES = new String[0];
+    private static final String[] NO_NAMES = new String[0];
     private static final ExecutorService WORKER = Executors.newSingleThreadExecutor(new ThreadFactory() {
         @Override public Thread newThread(Runnable task) {
             Thread thread = new Thread(task, "FF-TMDB");
@@ -62,7 +60,7 @@ final class Tmdb {
             return size() > 48;
         }
     };
-    private static final Set<String> IN_FLIGHT = new HashSet<>();
+    private static final Map<String, Object> IN_FLIGHT = new LinkedHashMap<>();
     private static final RectF LOGO_BOUNDS = new RectF();
     private static volatile Bitmap logo;
     private static volatile String bundledCredential;
@@ -80,6 +78,11 @@ final class Tmdb {
         final String[] genres;
         final String tagline;
         final String logoUrl;
+        final String overview;
+        final String director;
+        final String[] cast;
+        final String originalTitle;
+        final String releaseDate;
 
         Summary(double rating, int voteCount, int year, int runtime, int seasons, int episodes, String[] genres, String tagline) {
             this(rating, voteCount, year, runtime, seasons, episodes, genres, tagline, "");
@@ -87,15 +90,27 @@ final class Tmdb {
 
         Summary(double rating, int voteCount, int year, int runtime, int seasons, int episodes, String[] genres,
                 String tagline, String logoUrl) {
+            this(rating, voteCount, year, runtime, seasons, episodes, genres, tagline, logoUrl,
+                "", "", NO_NAMES, "", "");
+        }
+
+        Summary(double rating, int voteCount, int year, int runtime, int seasons, int episodes, String[] genres,
+                String tagline, String logoUrl, String overview, String director, String[] cast,
+                String originalTitle, String releaseDate) {
             this.rating = rating;
             this.voteCount = voteCount;
             this.year = year;
             this.runtime = runtime;
             this.seasons = seasons;
             this.episodes = episodes;
-            this.genres = genres == null ? NO_GENRES : genres;
+            this.genres = genres == null ? NO_NAMES : genres;
             this.tagline = tagline == null ? "" : tagline;
             this.logoUrl = logoUrl == null ? "" : logoUrl;
+            this.overview = overview == null ? "" : overview;
+            this.director = director == null ? "" : director;
+            this.cast = cast == null ? NO_NAMES : cast;
+            this.originalTitle = originalTitle == null ? "" : originalTitle;
+            this.releaseDate = releaseDate == null ? "" : releaseDate;
         }
     }
 
@@ -208,6 +223,14 @@ final class Tmdb {
         return null;
     }
 
+    static boolean isInFlight(TvItem item) {
+        String key = cacheKey(item);
+        if (key.isEmpty()) return false;
+        synchronized (CACHE) {
+            return IN_FLIGHT.containsKey(key);
+        }
+    }
+
     static void putCachedForTest(TvItem item, String text, Summary summary) {
         String key = cacheKey(item);
         if (key.isEmpty()) return;
@@ -232,12 +255,15 @@ final class Tmdb {
         final int year = item.getYear();
         final boolean series = "series".equals(item.getKind());
         long now = System.currentTimeMillis();
+        final Object request;
         synchronized (CACHE) {
             CachedInfo saved = CACHE.get(key);
             if (saved != null && now - saved.added < CACHE_AGE) return;
             Long missedAt = MISS_CACHE.get(key);
             if (missedAt != null && now - missedAt.longValue() < MISS_AGE) return;
-            if (!IN_FLIGHT.add(key)) return;
+            if (IN_FLIGHT.containsKey(key)) return;
+            request = new Object();
+            IN_FLIGHT.put(key, request);
         }
         WORKER.execute(new Runnable() {
             @Override public void run() {
@@ -247,8 +273,7 @@ final class Tmdb {
                 } finally {
                     boolean updated = false;
                     synchronized (CACHE) {
-                        IN_FLIGHT.remove(key);
-                        if (token.equals(effectiveCredential(prefs, bundled))) {
+                        if (IN_FLIGHT.remove(key, request) && token.equals(effectiveCredential(prefs, bundled))) {
                             if (result != null && result.found) {
                                 CACHE.put(key, new CachedInfo(result.message, result.summary));
                                 MISS_CACHE.remove(key);
@@ -480,13 +505,21 @@ final class Tmdb {
         if (details == null) return null;
         int votes = details.optInt("vote_count");
         double rating = votes > 0 ? details.optDouble("vote_average", 0.0) : 0.0;
-        int year = parseYear(text(details, series ? "first_air_date" : "release_date"));
+        String releaseDate = text(details, series ? "first_air_date" : "release_date");
+        int year = parseYear(releaseDate);
         int runtime = series ? 0 : Math.max(0, details.optInt("runtime"));
         int seasons = series ? Math.max(0, details.optInt("number_of_seasons")) : 0;
         int episodes = series ? Math.max(0, details.optInt("number_of_episodes")) : 0;
-        String[] genres = extractGenres(details.optJSONArray("genres"), 5);
+        String[] genres = extractNames(details.optJSONArray("genres"), 5);
         String tagline = text(details, "tagline");
-        return new Summary(rating, votes, year, runtime, seasons, episodes, genres, tagline, selectBestLogo(details));
+        JSONObject credits = details.optJSONObject("credits");
+        JSONArray directors = series ? details.optJSONArray("created_by")
+            : credits == null ? null : credits.optJSONArray("crew");
+        String director = names(directors, "name", series ? null : "Director", Integer.MAX_VALUE);
+        String[] cast = credits == null ? NO_NAMES : extractNames(credits.optJSONArray("cast"), 12);
+        return new Summary(rating, votes, year, runtime, seasons, episodes, genres, tagline, selectBestLogo(details),
+            text(details, "overview"), director, cast, text(details, series ? "original_name" : "original_title"),
+            releaseDate);
     }
 
     static String selectBestLogo(JSONObject details) {
@@ -543,15 +576,15 @@ final class Tmdb {
         return "";
     }
 
-    private static String[] extractGenres(JSONArray items, int limit) {
-        if (items == null || items.length() == 0) return NO_GENRES;
+    private static String[] extractNames(JSONArray items, int limit) {
+        if (items == null || items.length() == 0) return NO_NAMES;
         List<String> out = new ArrayList<>();
         for (int i = 0; i < items.length() && out.size() < limit; i++) {
             JSONObject item = items.optJSONObject(i);
             String name = text(item, "name");
             if (!name.isEmpty()) out.add(name);
         }
-        return out.isEmpty() ? NO_GENRES : out.toArray(new String[0]);
+        return out.isEmpty() ? NO_NAMES : out.toArray(new String[0]);
     }
 
     static int parseYear(String date) {
