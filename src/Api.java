@@ -15,6 +15,7 @@ class Cinema extends View {
  List<TvItem> indexed;
  native TvItem item(); native void brand(); native void avatar(int x,int y,int size,int col); native void sidebar(); native void detail(); native void gridDraw(); native void prepareQuery() throws Exception; native int count();
  native String mode();native void tile(TvItem t,int x,int y,int w,int h,boolean focus);
+ native void title(String s,float x,float y,float w,float size);
  native void text(String s,float x,float y,float size,int color,float w,boolean bold);
  native void button(String s,int l,int top,int w,boolean f);
  native void box(float l,float y,float w,float h,int col,float radius);

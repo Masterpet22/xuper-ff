@@ -1568,21 +1568,7 @@
     :goto_0
     invoke-virtual {p0, v8, v9, v1}, Lcom/xupertv/plus/tv/Cinema;->hero(Lcom/xupertv/plus/tv/TvItem;Lorg/json/JSONObject;I)V
 
-    invoke-virtual {v8}, Lcom/xupertv/plus/tv/TvItem;->getName()Ljava/lang/String;
-
-    move-result-object v1
-
-    const/high16 v4, 0x442f0000    # 700.0f
-
-    const/high16 v5, 0x42640000    # 57.0f
-
-    const/high16 v2, 0x42500000    # 52.0f
-
-    const/high16 v3, 0x43140000    # 148.0f
-
-    move-object v0, p0
-
-    invoke-virtual/range {v0 .. v5}, Lcom/xupertv/plus/tv/Cinema;->title(Ljava/lang/String;FFFF)V
+    invoke-static {p0, v8, v9}, Lcom/xupertv/plus/tv/DetailMeta;->drawTitle(Lcom/xupertv/plus/tv/Cinema;Lcom/xupertv/plus/tv/TvItem;Lorg/json/JSONObject;)V
 
     .line 550
     iget-boolean v1, p0, Lcom/xupertv/plus/tv/Cinema;->ep:Z

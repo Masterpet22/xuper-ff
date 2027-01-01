@@ -1,6 +1,8 @@
 package com.xupertv.plus.tv;
 
+import android.graphics.Bitmap;
 import android.graphics.Paint;
+import android.graphics.RectF;
 import android.graphics.Typeface;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -33,6 +35,14 @@ final class DetailMeta {
     static final float MAX_PILL_WIDTH = 148f;
     static final int PLOT_Y_NORMAL = 222;
     static final int PLOT_Y_WITH_TAGLINE = 236;
+    private static final float TITLE_X = 52f;
+    private static final float LOGO_BOTTOM = 150f;
+    private static final float LOGO_MAX_WIDTH = 460f;
+    private static final float LOGO_MAX_HEIGHT = 76f;
+    private static final float BACKDROP_START_X = 320f; // Cinema.hero places the artwork here.
+    private static final int LOGO_SCRIM = 0x70070707;
+    private static final RectF LOGO_RECT = new RectF();
+    private static final Paint LOGO_PAINT = new Paint(Paint.FILTER_BITMAP_FLAG);
 
     static final class State {
         TvItem item;
@@ -40,6 +50,8 @@ final class DetailMeta {
         List<TvItem> episodes;
         Tmdb.Summary summary;
         int metadataSize, episodeCount;
+        String portalLogo = "";
+        String logoUrl = "";
         final Paint measure = new Paint(Paint.ANTI_ALIAS_FLAG);
         boolean hasRating;
         String ratingText = "";
@@ -70,8 +82,15 @@ final class DetailMeta {
     static boolean resolve(State st, TvItem item, JSONObject meta, List<TvItem> episodes, Tmdb.Summary tmdb) {
         int metadataSize = meta == null ? 0 : meta.length();
         int episodeCount = episodes == null ? 0 : episodes.size();
-        if (st.item == item && st.metadata == meta && st.episodes == episodes && st.summary == tmdb
+        String portalLogo = meta != null && Tmdb.supports(item) ? meta.optString("logo", "") : "";
+        boolean logoChanged = st.item != item || st.summary != tmdb || !portalLogo.equals(st.portalLogo);
+        if (!logoChanged && st.metadata == meta && st.episodes == episodes
                 && st.metadataSize == metadataSize && st.episodeCount == episodeCount) return false;
+        if (logoChanged) {
+            st.portalLogo = portalLogo;
+            String url = Tmdb.normalizeLogoUrl(portalLogo);
+            st.logoUrl = url.isEmpty() && tmdb != null ? tmdb.logoUrl : url;
+        }
         st.item = item;
         st.metadata = meta;
         st.episodes = episodes;
@@ -80,6 +99,41 @@ final class DetailMeta {
         st.episodeCount = episodeCount;
         if (item != null) rebuild(st, item, meta, episodes, tmdb);
         return true;
+    }
+
+    static void drawTitle(Cinema v, TvItem item, JSONObject meta) {
+        if (item == null) return;
+        Panels panels = Panels.states.get(v);
+        if (panels != null) {
+            State st = panels.detailMeta;
+            if (st.item == item && st.metadata == meta && !st.logoUrl.isEmpty()
+                    && drawLogo(v, PosterLoader.getCached(v, st.logoUrl))) return;
+        }
+        String name = item.getName();
+        if (name != null) v.title(name, TITLE_X, 148f, 700f, 57f);
+    }
+
+    private static boolean drawLogo(Cinema v, Bitmap bitmap) {
+        if (bitmap == null || bitmap.isRecycled()) return false;
+        int width = bitmap.getWidth();
+        int height = bitmap.getHeight();
+        if (width <= 0 || height <= 0) return false;
+        computeLogoRect(width, height, LOGO_RECT);
+        float scaledWidth = LOGO_RECT.right - LOGO_RECT.left;
+        float scaledHeight = LOGO_RECT.bottom - LOGO_RECT.top;
+        if (scaledWidth < 1f || scaledHeight < 1f) return false;
+        if (LOGO_RECT.right > BACKDROP_START_X) {
+            v.box(LOGO_RECT.left, LOGO_RECT.top, scaledWidth, scaledHeight, LOGO_SCRIM, 6f);
+        }
+        v.g.drawBitmap(bitmap, null, LOGO_RECT, LOGO_PAINT);
+        return true;
+    }
+
+    static void computeLogoRect(int width, int height, RectF rect) {
+        float scale = Math.min(LOGO_MAX_WIDTH / width, LOGO_MAX_HEIGHT / height);
+        float scaledWidth = Math.min(LOGO_MAX_WIDTH, width * scale);
+        float scaledHeight = Math.min(LOGO_MAX_HEIGHT, height * scale);
+        rect.set(TITLE_X, LOGO_BOTTOM - scaledHeight, TITLE_X + scaledWidth, LOGO_BOTTOM);
     }
 
     static int draw(Cinema v, TvItem item) {

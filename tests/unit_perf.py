@@ -175,8 +175,13 @@ public class Bitmap {
     public enum Config { RGB_565, ARGB_8888 }
     public final int width, height;
     public final Config config;
+    private boolean recycled;
     public Bitmap() { this(100, 150, Config.ARGB_8888); }
     public Bitmap(int w, int h, Config c) { this.width = w; this.height = h; this.config = c; }
+    public int getWidth() { return width; }
+    public int getHeight() { return height; }
+    public boolean isRecycled() { return recycled; }
+    public void recycle() { recycled = true; }
 }
 """,
     "android/graphics/BitmapFactory.java": """
@@ -839,6 +844,8 @@ import java.net.InetSocketAddress;
 import java.nio.file.Files;
 import java.text.SimpleDateFormat;
 import java.util.*;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.zip.GZIPOutputStream;
 import org.json.*;
@@ -1043,6 +1050,7 @@ class MockCinema extends Cinema {
     int count() { return resultCount; }
     String mode() { return page; }
     void tile(TvItem t, int x, int y, int w, int h, boolean focus) {}
+    void title(String s, float x, float y, float w, float size) { drawnTexts.add(s); }
     void text(String s, float x, float y, float size, int color, float w, boolean bold) { drawnTexts.add(s); }
     void button(String s, int l, int top, int w, boolean f) { drawnTexts.add(s); }
     void box(float l, float y, float w, float h, int col, float radius) { boxCalls++; }
@@ -2341,13 +2349,18 @@ public class SuiteTv {
         assert PosterLoader.computeSampleSize(1200, 1800, false) == 4;
         assert PosterLoader.computeSampleSize(1600, 900, true) == 2;
         assert PosterLoader.computeSampleSize(1600, 900, false) == 2;
+        assert PosterLoader.computeSampleSize(500, 40, true) == 1;
+        assert PosterLoader.computeSampleSize(500, 500, true) == 2;
 
         // 3. Servidor HTTP local: 302 -> 200, User-Agent, caché disco, backoff 500, 404 y límite > 5 MB
         final File cacheDir = Files.createTempDirectory("poster_loader_test").toFile();
         final AtomicInteger okHits = new AtomicInteger();
         final AtomicInteger pngHits = new AtomicInteger();
+        final AtomicInteger titleHits = new AtomicInteger();
         final AtomicInteger err500Hits = new AtomicInteger();
         final AtomicInteger err404Hits = new AtomicInteger();
+        final CountDownLatch titleRequested = new CountDownLatch(1);
+        final CountDownLatch sendTitle = new CountDownLatch(1);
         final String[] lastUa = new String[1];
 
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -2375,14 +2388,28 @@ public class SuiteTv {
                 try (OutputStream os = ex.getResponseBody()) { os.write(fakePng); }
             }
         });
-        server.createContext("/err500", new HttpHandler() {
+        server.createContext("/delayed-title.png", ex -> {
+            titleHits.incrementAndGet();
+            titleRequested.countDown();
+            try {
+                if (!sendTitle.await(5, TimeUnit.SECONDS)) return;
+                ex.getResponseHeaders().add("Content-Type", "image/png");
+                ex.sendResponseHeaders(200, fakePng.length);
+                try (OutputStream os = ex.getResponseBody()) { os.write(fakePng); }
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            } finally {
+                ex.close();
+            }
+        });
+        server.createContext("/err500.png", new HttpHandler() {
             @Override public void handle(HttpExchange ex) throws IOException {
                 err500Hits.incrementAndGet();
                 ex.sendResponseHeaders(500, -1);
                 ex.close();
             }
         });
-        server.createContext("/missing404", new HttpHandler() {
+        server.createContext("/missing404.png", new HttpHandler() {
             @Override public void handle(HttpExchange ex) throws IOException {
                 err404Hits.incrementAndGet();
                 ex.sendResponseHeaders(404, -1);
@@ -2472,6 +2499,34 @@ public class SuiteTv {
             Bitmap bmpPng = (Bitmap) v.cache.get(pngUrl);
             assert bmpPng != null && bmpPng.config == Bitmap.Config.ARGB_8888 && pngHits.get() == 1;
 
+            // Una descarga pendiente del logo no repuebla Cinema.cache al entrar a reproducción.
+            String titleUrl = base + "/delayed-title.png";
+            v.light = true;
+            PosterLoader.requestTitleLogo(v, titleUrl);
+            assert titleRequested.await(3, TimeUnit.SECONDS);
+            try {
+                assert MemoryGuard.onPlaybackKeyTransition(v, "title-playing");
+                assert v.cache.size() == 0 && !bmpPng.isRecycled();
+                sendTitle.countDown();
+                File titleFile = PosterLoader.diskFile(cacheDir, titleUrl);
+                deadline = System.currentTimeMillis() + 3000L;
+                while (!titleFile.isFile() && System.currentTimeMillis() < deadline) Thread.sleep(15L);
+                assert titleFile.isFile() && titleFile.length() == fakePng.length;
+                assert PosterLoader.getCached(v, titleUrl) == null;
+            } finally {
+                sendTitle.countDown();
+                MemoryGuard.onPlaybackKeyTransition(v, "");
+            }
+            deadline = System.currentTimeMillis() + 3000L;
+            while (PosterLoader.getCached(v, titleUrl) == null && System.currentTimeMillis() < deadline) {
+                PosterLoader.requestTitleLogo(v, titleUrl);
+                Thread.sleep(15L);
+            }
+            Bitmap titleLogo = PosterLoader.getCached(v, titleUrl);
+            assert titleLogo != null && titleLogo.config == Bitmap.Config.ARGB_8888 && titleHits.get() == 1;
+            assert titleLogo.getWidth() == 600 && titleLogo.getHeight() == 400;
+            v.light = false;
+
             // 3c. Recuperación directa desde disco tras vaciar Cinema.cache (sin segunda petición HTTP)
             v.cache.evictAll();
             assert v.cache.size() == 0;
@@ -2481,7 +2536,7 @@ public class SuiteTv {
             assert v.cache.get(redirUrl) != null && okHits.get() == 1;
 
             // 3d. Backoff progresivo ante HTTP 500: 8s -> 25s -> 90s -> 90s
-            String url500 = base + "/err500";
+            String url500 = base + "/err500.png";
             android.os.SystemClock.now = 200_000L;
             PosterLoader.loadInBackground(v, cacheDir, url500, false);
             PosterLoader.FailState st1 = PosterLoader.getFailureState(url500);
@@ -2508,7 +2563,7 @@ public class SuiteTv {
             assert err500Hits.get() == 4;
 
             // 3e. Bloqueo largo (180s) ante HTTP 404 y activación de isUnavailable / shouldDrawPlaceholder
-            String url404 = base + "/missing404";
+            String url404 = base + "/missing404.png";
             android.os.SystemClock.now = 500_000L;
             PosterLoader.loadInBackground(v, cacheDir, url404, false);
             PosterLoader.FailState st404 = PosterLoader.getFailureState(url404);
@@ -2522,6 +2577,13 @@ public class SuiteTv {
             MockItem item404 = new MockItem("movie", "Proyecto Fin del mundo", "pf-404");
             item404.poster = url404;
             assert PosterLoader.shouldDrawPlaceholder(v, item404);
+            DetailMeta.State detail = Panels.of(v).detailMeta;
+            for (String unavailableLogo : Arrays.asList(url404, url500)) {
+                JSONObject meta = new JSONObject().put("logo", unavailableLogo);
+                DetailMeta.resolve(detail, item404, meta, null, null);
+                DetailMeta.drawTitle(v, item404, meta);
+            }
+            assert v.drawnTexts.equals(Arrays.asList(item404.getName(), item404.getName())) && v.boxCalls == 0;
 
             MockItem itemLoaded = new MockItem("movie", "Con Poster", "ok-1");
             itemLoaded.poster = redirUrl;
@@ -2871,6 +2933,44 @@ public class SuiteTv {
         assert summary.seasons == 0 && summary.episodes == 0;
         assert Arrays.equals(summary.genres, new String[]{"Animación", "Comedia"});
         assert "Una Navidad diferente".equals(summary.tagline);
+        assert summary.logoUrl.isEmpty();
+    }
+
+    static void testTmdbLogo() throws Exception {
+        String cdn = "https://image.tmdb.org/t/p/w500/";
+        JSONArray logos = new JSONArray()
+            .put(new JSONObject().put("file_path", "/without-language.png").put("vote_average", 10.0))
+            .put(new JSONObject().put("file_path", "/english.png").put("iso_639_1", "en").put("aspect_ratio", 2.0))
+            .put(new JSONObject().put("file_path", "/vector.SVG").put("iso_639_1", "es").put("aspect_ratio", 2.0).put("vote_average", 10.0))
+            .put(new JSONObject().put("iso_639_1", "es").put("aspect_ratio", 2.0).put("vote_average", 10.0));
+        JSONObject details = new JSONObject().put("images", new JSONObject().put("logos", logos)).put("logo", "/fallback.png");
+        assert (cdn + "english.png").equals(Tmdb.selectBestLogo(details));
+
+        logos.put(new JSONObject().put("file_path", "/square.png").put("iso_639_1", "es").put("aspect_ratio", 1.0).put("vote_average", 9.0));
+        assert (cdn + "square.png").equals(Tmdb.selectBestLogo(details));
+        logos.put(new JSONObject().put("file_path", "/wide.png").put("iso_639_1", "es")
+            .put("aspect_ratio", 1.2).put("vote_average", 8.0).put("vote_count", 5));
+        assert (cdn + "wide.png").equals(Tmdb.selectBestLogo(details));
+        logos.put(new JSONObject().put("file_path", "/higher-rating.png").put("iso_639_1", "es")
+            .put("aspect_ratio", 2.0).put("vote_average", 8.5).put("vote_count", 2));
+        assert (cdn + "higher-rating.png").equals(Tmdb.selectBestLogo(details));
+        logos.put(new JSONObject().put("file_path", "/most-votes.png").put("iso_639_1", "es")
+            .put("aspect_ratio", 2.0).put("vote_average", 8.5).put("vote_count", 4));
+        logos.put(new JSONObject().put("file_path", "/tie.png").put("iso_639_1", "es")
+            .put("aspect_ratio", 2.0).put("vote_average", 8.5).put("vote_count", 4));
+        assert (cdn + "most-votes.png").equals(Tmdb.extractSummary(details, false).logoUrl);
+        assert (cdn + "most-votes.png").equals(Tmdb.extractSummary(details, true).logoUrl);
+
+        JSONArray untagged = new JSONArray().put(new JSONObject().put("file_path", "/other.png").put("iso_639_1", "fr"))
+            .put(new JSONObject().put("file_path", "/untagged.png").put("iso_639_1", null));
+        assert (cdn + "untagged.png").equals(Tmdb.selectBestLogo(
+            new JSONObject().put("images", new JSONObject().put("logos", untagged))));
+        JSONArray unsupported = new JSONArray().put(new JSONObject().put("file_path", "/vector.svg?name=a.png"));
+        assert (cdn + "fallback.png").equals(Tmdb.selectBestLogo(new JSONObject()
+            .put("images", new JSONObject().put("logos", unsupported)).put("logo", "/fallback.png")));
+        assert Tmdb.selectBestLogo(new JSONObject().put("logo", "/vector.svg")).isEmpty();
+        assert Tmdb.selectBestLogo(null).isEmpty();
+        assert new Tmdb.Summary(0, 0, 0, 0, 0, 0, null, null).logoUrl.isEmpty();
     }
 
     static void testDetailMeta() throws Exception {
@@ -2953,6 +3053,70 @@ public class SuiteTv {
         Tmdb.putCachedForTest(series, null, null);
     }
 
+    static void testDetailTitle() throws Exception {
+        MockCtrl ctrl = new MockCtrl();
+        MockCinema v = new MockCinema(ctrl);
+        DetailMeta.State state = Panels.of(v).detailMeta;
+        MockItem series = new MockItem("series", "Serie con logo", "title-series");
+        String portalUrl = "https://image.tmdb.org/t/p/w500/portal.png";
+        String tmdbUrl = "https://image.tmdb.org/t/p/w500/tmdb.png";
+        Tmdb.Summary tmdb = new Tmdb.Summary(8.0, 10, 2024, 0, 1, 8, null, "", tmdbUrl);
+        JSONObject meta = new JSONObject().put("logo", "/portal.svg");
+        Bitmap banner = new Bitmap(800, 100, Bitmap.Config.ARGB_8888);
+        Bitmap square = new Bitmap(300, 300, Bitmap.Config.ARGB_8888);
+        List<Bitmap> drawnLogos = new ArrayList<>();
+        android.graphics.RectF bounds = new android.graphics.RectF();
+        v.g = new Canvas() {
+            @Override public void drawBitmap(Bitmap bitmap, android.graphics.Rect src, android.graphics.RectF dst,
+                    android.graphics.Paint paint) {
+                drawnLogos.add(bitmap);
+                bounds.set(dst.left, dst.top, dst.right, dst.bottom);
+            }
+        };
+
+        assert DetailMeta.resolve(state, series, meta, null, tmdb);
+        assert tmdbUrl.equals(state.logoUrl);
+        DetailMeta.drawTitle(v, series, meta);
+        assert v.drawnTexts.equals(Arrays.asList("Serie con logo")) && drawnLogos.isEmpty();
+        assert v.boxCalls == 0;
+
+        v.cache.put(tmdbUrl, banner);
+        DetailMeta.drawTitle(v, series, meta);
+        assert drawnLogos.equals(Arrays.asList(banner)) && v.drawnTexts.size() == 1;
+        assert bounds.left == 52f && bounds.right == 512f && bounds.bottom == 150f;
+        assert bounds.bottom - bounds.top == 57.5f;
+        assert v.boxCalls == 1;
+
+        meta.put("logo", "/portal.png");
+        assert DetailMeta.resolve(state, series, meta, null, tmdb) && portalUrl.equals(state.logoUrl);
+        v.cache.put(portalUrl, square);
+        DetailMeta.drawTitle(v, series, meta);
+        assert drawnLogos.equals(Arrays.asList(banner, square)) && v.drawnTexts.size() == 1;
+        assert bounds.left == 52f && bounds.right == 128f && bounds.top == 74f && bounds.bottom == 150f;
+        assert v.boxCalls == 1;
+        square.recycle();
+        DetailMeta.drawTitle(v, series, meta);
+        assert v.drawnTexts.size() == 2 && drawnLogos.size() == 2;
+
+        v.cache.put(portalUrl, new Bitmap(1000, 1, Bitmap.Config.ARGB_8888));
+        DetailMeta.drawTitle(v, series, meta);
+        assert "Serie con logo".equals(v.drawnTexts.get(2)) && drawnLogos.size() == 2 && v.boxCalls == 1;
+
+        MockItem movie = new MockItem("movie", "Película sin logo", "title-movie");
+        DetailMeta.drawTitle(v, movie, null);
+        assert "Película sin logo".equals(v.drawnTexts.get(3)) && drawnLogos.size() == 2;
+        assert DetailMeta.resolve(state, movie, null, null, null) && state.logoUrl.isEmpty();
+
+        for (int[] size : new int[][]{{6000, 500}, {120, 2400}, {500, 490}, {4096, 1}, {1, 4096}}) {
+            DetailMeta.computeLogoRect(size[0], size[1], bounds);
+            float width = bounds.right - bounds.left;
+            float height = bounds.bottom - bounds.top;
+            assert bounds.left == 52f && bounds.right <= 512f && bounds.top >= 74f && bounds.bottom == 150f;
+            assert width > 0f && height > 0f;
+            assert Math.abs((width / height) / ((float) size[0] / size[1]) - 1f) < 0.001f;
+        }
+    }
+
     static void testTmdbSharedCredential() throws Exception {
         MockCtrl ctrl = new MockCtrl();
         MockCinema v = new MockCinema(ctrl);
@@ -3006,7 +3170,9 @@ public class SuiteTv {
         testMemoryGuard();
         testPosterLoader();
         testTmdb();
+        testTmdbLogo();
         testDetailMeta();
+        testDetailTitle();
         testTmdbSharedCredential();
         testPanels();
         testModals();
@@ -3029,9 +3195,16 @@ def verify_bytecode(out_dir: Path) -> None:
     )
     detail_draw = javap_detail.split("static int draw(", 1)[1].split("\n\n", 1)[0]
     detail_draw_state = javap_detail.split("static void drawState(", 1)[1].split("\n\n", 1)[0]
+    title_draw = javap_detail.split("static void drawTitle(", 1)[1].split("\n\n", 1)[0]
+    logo_draw = javap_detail.split("static boolean drawLogo(", 1)[1].split("\n\n", 1)[0]
+    title_descriptor = re.search(r"descriptor: (\S+)", title_draw)[1]
+    cinema_detail = cinema_code.split(".method detail()V", 1)[1].split(".end method", 1)[0]
+    assert f"Lcom/xupertv/plus/tv/DetailMeta;->drawTitle{title_descriptor}" in cinema_detail
+    assert "Cinema;->title(" not in cinema_detail
+    assert "PosterLoader.getCached:" in title_draw and "PosterLoader.get:" not in title_draw
     descriptor = re.search(r"descriptor: (\S+)", detail_draw)[1]
     assert f"Lcom/xupertv/plus/tv/DetailMeta;->draw{descriptor}" in cinema_code
-    for body in (detail_draw, detail_draw_state):
+    for body in (detail_draw, detail_draw_state, title_draw, logo_draw):
         assert not re.search(r"^\s*\d+:\s+(?:new|newarray|anewarray|multianewarray)\b", body, re.M), body
         assert not re.search(r"//.*(?:rebuild|resolve|prefetch|cachedSummary)", body), body
     cinema_refs = set(re.findall(r"com/xupertv/plus/tv/Cinema\.([\w$]+):([^\s]+)", javap_panels))

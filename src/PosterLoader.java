@@ -421,24 +421,33 @@ public final class PosterLoader {
         return new ArrayList<>(LIVE_ORIGINS);
     }
 
+    @SuppressWarnings("unchecked")
+    static Bitmap getCached(Cinema view, String url) {
+        LruCache cache = view.cache;
+        Object cached = cache == null ? null : cache.get(url);
+        return cached instanceof Bitmap ? (Bitmap) cached : null;
+    }
+
     /**
      * Punto de entrada principal desde Cinema.art(String).
      * 1. Hit inmediato en Cinema.cache (O(1) en hilo UI).
      * 2. Miss: despacha al pool daemon (disco primero, luego red con respaldo de espejos).
      */
-    @SuppressWarnings("unchecked")
     public static Bitmap get(final Cinema view, String rawUrl) {
+        return get(view, rawUrl, false);
+    }
+
+    static void requestTitleLogo(Cinema view, String url) {
+        get(view, url, true);
+    }
+
+    private static Bitmap get(final Cinema view, String rawUrl, final boolean titleLogo) {
         if (view == null) return null;
         final String url = normalizeUrl(rawUrl);
         if (url == null) return null;
 
-        LruCache cache = view.cache;
-        if (cache != null) {
-            Object cached = cache.get(url);
-            if (cached instanceof Bitmap) {
-                return (Bitmap) cached;
-            }
-        }
+        Bitmap cached = getCached(view, url);
+        if (cached != null && !cached.isRecycled()) return cached;
 
         if (IN_FLIGHT.contains(url)) {
             return null;
@@ -466,7 +475,7 @@ public final class PosterLoader {
             POOL.execute(new Runnable() {
                 @Override
                 public void run() {
-                    loadInBackground(view, cacheDir, url, light);
+                    loadInBackground(view, cacheDir, url, light, titleLogo);
                 }
             });
         } catch (RejectedExecutionException ex) {
@@ -478,6 +487,10 @@ public final class PosterLoader {
     }
 
     static void loadInBackground(Cinema view, File cacheDir, String url, boolean light) {
+        loadInBackground(view, cacheDir, url, light, false);
+    }
+
+    private static void loadInBackground(Cinema view, File cacheDir, String url, boolean light, boolean titleLogo) {
         try {
             ensureOriginsLoaded(cacheDir);
             long now = SystemClock.uptimeMillis();
@@ -487,7 +500,7 @@ public final class PosterLoader {
             if (diskBytes != null) {
                 Bitmap bmp = decodeBytes(diskBytes, light);
                 if (bmp != null) {
-                    putCache(view, url, bmp);
+                    putCache(view, url, bmp, titleLogo);
                     FAILURES.remove(url);
                     String diskOrigin = extractOrigin(url);
                     if (extractPublicImagesPath(url) != null && !isDeadOrigin(diskOrigin, now) && LIVE_ORIGINS.isEmpty()) {
@@ -504,7 +517,7 @@ public final class PosterLoader {
             if (res.status == STATUS_OK && res.bytes != null) {
                 Bitmap bmp = decodeBytes(res.bytes, light);
                 if (bmp != null) {
-                    putCache(view, url, bmp);
+                    putCache(view, url, bmp, titleLogo);
                     FAILURES.remove(url);
                     writeDisk(cacheDir, url, res.bytes);
                 } else {
@@ -566,8 +579,13 @@ public final class PosterLoader {
         return res != null ? res : new FetchResult(STATUS_HOST_DEAD, null);
     }
 
+    private static void putCache(Cinema view, String url, Bitmap bmp, boolean titleLogo) {
+        if (titleLogo) MemoryGuard.cacheTitleLogo(view, url, bmp);
+        else cacheBitmap(view, url, bmp);
+    }
+
     @SuppressWarnings("unchecked")
-    private static void putCache(Cinema view, String url, Bitmap bmp) {
+    static void cacheBitmap(Cinema view, String url, Bitmap bmp) {
         if (view == null || bmp == null) return;
         LruCache cache = view.cache;
         if (cache == null) return;

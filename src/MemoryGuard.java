@@ -3,6 +3,7 @@ package com.xupertv.plus.tv;
 import android.content.ComponentCallbacks2;
 import android.content.Context;
 import android.content.res.Configuration;
+import android.graphics.Bitmap;
 import android.util.LruCache;
 import java.io.File;
 import java.lang.ref.WeakReference;
@@ -150,6 +151,14 @@ public final class MemoryGuard {
             return true;
         }
         return false;
+    }
+
+    static void cacheTitleLogo(Cinema view, String url, Bitmap bitmap) {
+        synchronized (playbackState) {
+            String key = playbackState.get(view);
+            // A download that finishes after the playback transition must not refill the RAM cache.
+            if (key == null || key.isEmpty()) PosterLoader.cacheBitmap(view, url, bitmap);
+        }
     }
 
     static String playbackKey(TvItem player) {

@@ -7,7 +7,7 @@ Aprovechar al máximo los metadatos de TMDB que la aplicación **ya descarga en 
 ## Seguimiento general
 
 - [x] **1. Franja de metadatos enriquecida bajo el título** — **Completada** (`2.4p1`, `versionCode 38`)
-- [ ] **2. Logo oficial de título de TMDB (`logo`) con respaldo tipográfico** — *Pendiente*
+- [x] **2. Logo oficial de título de TMDB (`logo`) con respaldo tipográfico** — **Completada** (`2.4p2`, `versionCode 39`)
 - [ ] **3. Sinopsis completa + panel *"Información y reparto"* en Cinema** — *Pendiente*
 - [ ] **4. Mejor contraste del *backdrop* y progreso en *Continuar viendo*** — *Pendiente*
 - [ ] **5. Detalle enriquecido del episodio enfocado en *Temporadas y episodios*** — *Pendiente*
@@ -27,10 +27,13 @@ Aprovechar al máximo los metadatos de TMDB que la aplicación **ya descarga en 
 
 ## 2. Logo oficial de título de TMDB (`logo`) con respaldo tipográfico
 
-**Estado:** Pendiente
+**Estado:** Completada en `2.4p2` (`versionCode 39`) y validada en Fire TV físico. [Resultado de la fase 4](plan_de_desarrollo.md#fase-4--pruebas-automatizadas-testsunit_perfpy-compilación-24p2-versioncode-39-y-validación-en-fire-tv).
 
-- [ ] Renderizar el PNG transparente oficial de TMDB (`logo`) en el encabezado de la ficha mediante `PosterLoader`, respetando proporción y altura máxima.
-- [ ] Conservar el título tipográfico actual como respaldo inmediato mientras carga o si el título no dispone de logo.
+- [x] Obtener y seleccionar la URL del logo en la consulta de metadatos de TMDB.
+- [x] Renderizar el PNG transparente oficial de TMDB (`logo`) en el encabezado de la ficha mediante `PosterLoader`, respetando proporción y altura máxima.
+- [x] Conservar el título tipográfico actual como respaldo inmediato mientras carga o si el título no dispone de logo.
+- [x] Cubrir proporciones extremas, contraste sobre el fondo y liberación de logos de la caché al iniciar la reproducción.
+- [x] Validar el resultado en Fire TV.
 
 ---
 

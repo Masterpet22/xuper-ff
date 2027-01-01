@@ -14,6 +14,8 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.net.URL;
 import java.net.URLEncoder;
 import java.text.Normalizer;
@@ -39,7 +41,7 @@ final class Tmdb {
     private static final String BUNDLED_CREDENTIAL_ASSET = "tmdb-read-access.token";
     private static final String PROFILE_CREDENTIAL_PREFIX = "read_access.profile.";
     private static final String LANGUAGE = "es-MX";
-    private static final int MAX_RESPONSE = 256 * 1024;
+    private static final int MAX_RESPONSE = 512 * 1024;
     private static final long CACHE_AGE = 24L * 60 * 60 * 1000;
     private static final long MISS_AGE = 10L * 60 * 1000;
     private static final String[] NO_GENRES = new String[0];
@@ -77,8 +79,14 @@ final class Tmdb {
         final int episodes;
         final String[] genres;
         final String tagline;
+        final String logoUrl;
 
         Summary(double rating, int voteCount, int year, int runtime, int seasons, int episodes, String[] genres, String tagline) {
+            this(rating, voteCount, year, runtime, seasons, episodes, genres, tagline, "");
+        }
+
+        Summary(double rating, int voteCount, int year, int runtime, int seasons, int episodes, String[] genres,
+                String tagline, String logoUrl) {
             this.rating = rating;
             this.voteCount = voteCount;
             this.year = year;
@@ -87,6 +95,7 @@ final class Tmdb {
             this.episodes = episodes;
             this.genres = genres == null ? NO_GENRES : genres;
             this.tagline = tagline == null ? "" : tagline;
+            this.logoUrl = logoUrl == null ? "" : logoUrl;
         }
     }
 
@@ -463,7 +472,8 @@ final class Tmdb {
         }
         if (id <= 0) return null;
 
-        return get(token, type + "/" + id + "?language=" + LANGUAGE + "&append_to_response=credits");
+        return get(token, type + "/" + id + "?language=" + LANGUAGE
+            + "&append_to_response=credits,images&include_image_language=es,en,null");
     }
 
     static Summary extractSummary(JSONObject details, boolean series) {
@@ -476,7 +486,61 @@ final class Tmdb {
         int episodes = series ? Math.max(0, details.optInt("number_of_episodes")) : 0;
         String[] genres = extractGenres(details.optJSONArray("genres"), 5);
         String tagline = text(details, "tagline");
-        return new Summary(rating, votes, year, runtime, seasons, episodes, genres, tagline);
+        return new Summary(rating, votes, year, runtime, seasons, episodes, genres, tagline, selectBestLogo(details));
+    }
+
+    static String selectBestLogo(JSONObject details) {
+        if (details == null) return "";
+        JSONObject images = details.optJSONObject("images");
+        JSONArray logos = images == null ? null : images.optJSONArray("logos");
+        String bestUrl = "";
+        int bestRank = 0;
+        double bestRating = 0.0;
+        int bestVotes = 0;
+        for (int i = 0; logos != null && i < logos.length(); i++) {
+            JSONObject candidate = logos.optJSONObject(i);
+            if (candidate == null) continue;
+            String language = text(candidate, "iso_639_1");
+            int languagePriority;
+            if ("es".equalsIgnoreCase(language)) languagePriority = 3;
+            else if ("en".equalsIgnoreCase(language)) languagePriority = 2;
+            else if (language.isEmpty()) languagePriority = 1;
+            else continue;
+
+            double aspect = candidate.optDouble("aspect_ratio", 0.0);
+            int rank = languagePriority * 2 + (Double.isFinite(aspect) && aspect >= 1.2 ? 1 : 0);
+            if (rank < bestRank) continue;
+            String url = normalizeLogoUrl(text(candidate, "file_path"));
+            if (url.isEmpty()) continue;
+
+            double rating = candidate.optDouble("vote_average", 0.0);
+            if (!Double.isFinite(rating)) rating = 0.0;
+            int votes = candidate.optInt("vote_count");
+            if (rank > bestRank || rating > bestRating || (rating == bestRating
+                    && (votes > bestVotes || (votes == bestVotes && url.compareTo(bestUrl) < 0)))) {
+                bestUrl = url;
+                bestRank = rank;
+                bestRating = rating;
+                bestVotes = votes;
+            }
+        }
+        return bestUrl.isEmpty() ? normalizeLogoUrl(text(details, "logo")) : bestUrl;
+    }
+
+    static String normalizeLogoUrl(String rawUrl) {
+        String url = PosterLoader.normalizeUrl(rawUrl);
+        if (url == null) return "";
+        try {
+            URI image = new URI(url);
+            if (image.getHost() == null || image.getRawUserInfo() != null) return "";
+            String path = image.getPath().toLowerCase(Locale.ROOT);
+            if (path.endsWith(".png") || path.endsWith(".webp") || path.endsWith(".jpg") || path.endsWith(".jpeg")) {
+                return url;
+            }
+        } catch (URISyntaxException ignored) {
+            // A malformed path cannot be loaded as a logo.
+        }
+        return "";
     }
 
     private static String[] extractGenres(JSONArray items, int limit) {
