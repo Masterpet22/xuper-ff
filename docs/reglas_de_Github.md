@@ -69,6 +69,17 @@ Si el problema no puede resolverse de forma segura, **no forzar el `push`**: doc
 
 *(Añadir las nuevas incidencias en orden cronológico inverso — más recientes arriba.)*
 
+### 2027-01-01 — `main` — `Out of memory, malloc failed` durante `git push` en Windows
+* **Error:** `fatal: Out of memory, malloc failed (tried to allocate 1048576 bytes)` (exit code `128`) al ejecutar `git push origin main` tras un commit de 21 archivos con Git `2.55.0.windows.5`.
+* **Causa raíz:** El subproceso de empaquetado/compresión de Git (`pack-objects` / buffers multihilo sin límite en Windows) agotó la asignación de memoria contigua de 1 MB durante la fase de envío/actualización de referencias.
+* **Solución aplicada:**
+  1. Reintentar el envío limitando explícitamente la memoria y los hilos de empaquetado:
+     ```powershell
+     git -c pack.threads=1 -c pack.windowMemory=64m -c pack.packSizeLimit=64m -c pack.deltaCacheSize=64m -c core.packedGitLimit=64m -c core.packedGitWindowSize=64m push origin main
+     ```
+  2. Confirmar el hash exacto publicado en GitHub con `git ls-remote origin refs/heads/main`.
+* **Prevención:** En Windows (especialmente en commits con múltiples archivos o tras sesiones largas con el JDK/Apktool), usar los parámetros de memoria acotada (`pack.threads=1`, `pack.windowMemory=64m`, `pack.deltaCacheSize=64m`, `core.packedGitLimit=64m`) en `git push` y verificar siempre el hash remoto con `git ls-remote` si ocurre un fallo de memoria.
+
 ### Plantilla para nuevos registros
 ```markdown
 ### YYYY-MM-DD — `<rama>` — Resumen breve del error
