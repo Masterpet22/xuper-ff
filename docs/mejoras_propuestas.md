@@ -9,7 +9,7 @@ Aprovechar al máximo los metadatos de TMDB que la aplicación **ya descarga en 
 - [x] **1. Franja de metadatos enriquecida bajo el título** — **Completada** (`2.4p1`, `versionCode 38`)
 - [x] **2. Logo oficial de título de TMDB (`logo`) con respaldo tipográfico** — **Completada** (`2.4p2`, `versionCode 39`)
 - [x] **3. Sinopsis completa + panel *"Información y reparto"* en Cinema** — **Completada** (`2.4p3`, `versionCode 40`)
-- [ ] **4. Mejor contraste del *backdrop* y progreso en *Continuar viendo*** — *Pendiente*
+- [x] **4. Mejor contraste del *backdrop* y progreso en *Continuar viendo*** — **Completada** (`2.4p4`, `versionCode 41`)
 - [ ] **5. Detalle enriquecido del episodio enfocado en *Temporadas y episodios*** — *Pendiente*
 
 ---
@@ -49,10 +49,10 @@ Aprovechar al máximo los metadatos de TMDB que la aplicación **ya descarga en 
 
 ## 4. Mejor contraste del *backdrop* y progreso en *Continuar viendo*
 
-**Estado:** Pendiente
+**Estado:** Completada en `2.4p4` (`versionCode 41`) y validada en Fire TV físico ([ver cierre en `plan_de_desarrollo.md`](plan_de_desarrollo.md)).
 
-- [ ] Ampliar el degradado oscuro izquierdo e inferior sobre el `backdrop` de TMDB para garantizar lectura nítida en fondos muy claros o con texto incrustado.
-- [ ] Mostrar el tiempo restante junto a la barra de progreso cuando el título forme parte de *Continuar viendo* (p. ej. `"Restan 42 min"`).
+- [x] Ampliar el degradado oscuro izquierdo e inferior sobre el `backdrop` de TMDB para garantizar lectura nítida en fondos muy claros o con texto incrustado.
+- [x] Mostrar el tiempo restante junto a la barra de progreso cuando el título forme parte de *Continuar viendo* (p. ej. `"Restan 42 min"`).
 
 ---
 

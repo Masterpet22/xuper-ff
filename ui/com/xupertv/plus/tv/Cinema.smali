@@ -1968,13 +1968,7 @@
 
     if-eqz v1, :cond_c
 
-    const/high16 v2, 0x43980000    # 304.0f
-
-    const/high16 v3, 0x43be0000    # 380.0f
-
-    const/high16 v4, 0x42580000    # 54.0f
-
-    invoke-virtual {p0, v1, v4, v2, v3}, Lcom/xupertv/plus/tv/Cinema;->bar(Lcom/xupertv/plus/tv/TvItem;FFF)V
+    invoke-static {p0, v1}, Lcom/xupertv/plus/tv/DetailMeta;->drawProgress(Lcom/xupertv/plus/tv/Cinema;Lcom/xupertv/plus/tv/TvItem;)V
 
     .line 563
     :cond_c
@@ -5278,40 +5272,7 @@
 
     invoke-virtual/range {v2 .. v8}, Lcom/xupertv/plus/tv/Cinema;->pic(Ljava/lang/String;FFFFZ)V
 
-    move v6, v7
-
-    const v8, 0x70707
-
-    const/high16 v3, 0x43a00000    # 320.0f
-
-    const/4 v4, 0x0
-
-    const/high16 v5, 0x44160000    # 600.0f
-
-    const v7, -0xf8f8f9
-
-    invoke-virtual/range {v2 .. v9}, Lcom/xupertv/plus/tv/Cinema;->fade(FFFFIIZ)V
-
-    .line 362
-    const v0, 0x3ee147ae    # 0.44f
-
-    mul-float v4, v6, v0
-
-    const v0, 0x3f0f5c29    # 0.56f
-
-    mul-float/2addr v6, v0
-
-    const v8, -0xf8f8f9
-
-    const/4 v9, 0x1
-
-    const/4 v3, 0x0
-
-    const/high16 v5, 0x44a00000    # 1280.0f
-
-    const v7, 0x70707
-
-    invoke-virtual/range {v2 .. v9}, Lcom/xupertv/plus/tv/Cinema;->fade(FFFFIIZ)V
+    invoke-static {p0, p3}, Lcom/xupertv/plus/tv/DetailMeta;->drawHeroScrim(Lcom/xupertv/plus/tv/Cinema;I)V
 
     .line 363
     return-void

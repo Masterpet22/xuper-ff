@@ -19,6 +19,7 @@ class Cinema extends View {
  native void text(String s,float x,float y,float size,int color,float w,boolean bold);
  native void button(String s,int l,int top,int w,boolean f);
  native void box(float l,float y,float w,float h,int col,float radius);
+ native void bar(TvItem t,float x,float y,float w);
  native void fade(float x,float y,float w,float h,int a,int b,boolean vertical);
  native void pic(String url,float x,float y,float w,float h,boolean fit);
  native void plot(String s,int x,int y,int width);
@@ -29,7 +30,7 @@ class TvItem {
  public TvItem(String a,String b,String c,String d,String e,String f,String g,boolean h,int i,int j,double k,double l,long m,boolean n,int o,double p,String q,String r,String s,String t,String u,String v,String w,String x,String y,String z){}
  native String getKind();native String getName();native String getKey();native String getPoster();
  native String getId();native String getSeriesId();native boolean getEpisode();native int getSeason();native int getNumber();
- native String getCategory();native String getQuality();native String getOriginalName();native int getYear();native double getDuration();
+ native String getCategory();native String getQuality();native String getOriginalName();native int getYear();native double getDuration();native double getPosition();native boolean getCompleted();
 }
 class NativeTvController {
  native void back();

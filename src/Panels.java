@@ -472,7 +472,9 @@ public final class Panels {
             }
         }
         if(DetailMeta.resolve(detailMeta,det,det==null?null:c.getMetadata(),
-                det!=null&&"series".equals(det.getKind())?c.getEpisodes():null,Tmdb.cachedSummary(detailTmdbKey))){
+                det!=null&&"series".equals(det.getKind())?c.getEpisodes():null,
+                Tmdb.cachedSummary(detailTmdbKey),
+                det==null?null:DetailMeta.findResume(det,c.history()))){
             v.invalidate();
         }
         if(id.isEmpty()&&!v.paused&&!detailMeta.logoUrl.isEmpty())PosterLoader.requestTitleLogo(v,detailMeta.logoUrl);

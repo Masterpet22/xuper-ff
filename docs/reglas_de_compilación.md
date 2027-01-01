@@ -197,7 +197,7 @@ Mantener actualizado este registro al preparar cada nueva compilación:
   * Referencia anterior: `2.2.0` (`versionCode` `20`).
   * Próxima compilación oficial planificada: `2.2.1` (`versionCode` `21`), compilada desde `main` tras validación completa en `pruebas` sobre Fire TV físico (`AFTSSS`).
 * **Pruebas (`com.xupertv.ffpr.tv` — `Xuper PR`)**:
-  * Última compilación validada en Fire TV físico: `2.4p3` (`versionCode` `40`).
-  * Última compilación instalada en Fire TV físico: `2.4p3` (`versionCode` `40`), con la credencial predeterminada de TMDB incluida en el APK.
-  * Próxima compilación de pruebas: usar `versionCode >= 41` y un `versionName` de **5 caracteres exactos** (por ejemplo `2.4p4`).
+  * Última compilación validada en Fire TV físico: `2.4p4` (`versionCode` `41`).
+  * Última compilación instalada en Fire TV físico: `2.4p4` (`versionCode` `41`), con la credencial predeterminada de TMDB incluida en el APK.
+  * Próxima compilación de pruebas: usar `versionCode >= 42` y un `versionName` de **5 caracteres exactos** (por ejemplo `2.4p5`).
   * No promover cambios a **Oficial** sin haber validado previamente la misma revisión en el canal **Pruebas** sobre un Fire TV físico.

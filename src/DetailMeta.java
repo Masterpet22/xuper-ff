@@ -1,8 +1,11 @@
 package com.xupertv.plus.tv;
 
 import android.graphics.Bitmap;
+import android.graphics.LinearGradient;
+import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.RectF;
+import android.graphics.Shader;
 import android.graphics.Typeface;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -44,6 +47,13 @@ final class DetailMeta {
     static final int CREDITS_Y_NORMAL = 284;
     static final int CREDITS_Y_WITH_TAGLINE = 292;
     static final float CREDITS_SIZE = 15f;
+    static final float PROGRESS_BAR_X = START_X;
+    static final float PROGRESS_BAR_Y = 304f;
+    static final float PROGRESS_BAR_W = 248f;
+    static final float PROGRESS_TEXT_X = 314f;
+    static final float PROGRESS_TEXT_Y = 310f;
+    static final float PROGRESS_TEXT_SIZE = 15f;
+    static final float PROGRESS_TEXT_MAX_W = 380f;
     private static final int COMPACT_CAST_LIMIT = 3;
     private static final Pattern WHITESPACE = Pattern.compile("[\\s\\p{Z}]+");
     private static final float TITLE_X = 52f;
@@ -51,9 +61,33 @@ final class DetailMeta {
     private static final float LOGO_MAX_WIDTH = 460f;
     private static final float LOGO_MAX_HEIGHT = 76f;
     private static final float BACKDROP_START_X = 320f; // Cinema.hero places the artwork here.
+    private static final float HERO_WIDTH = 1280f;
+    private static final float HERO_LEFT_SCRIM_WIDTH = 800f;
+    private static final float HERO_BOTTOM_START_FRAC = 0.36f;
+    private static final float HERO_TOP_SCRIM_HEIGHT = 84f;
     private static final int LOGO_SCRIM = 0x70070707;
     private static final RectF LOGO_RECT = new RectF();
     private static final Paint LOGO_PAINT = new Paint(Paint.FILTER_BITMAP_FLAG);
+    private static final Paint SCRIM_PAINT = new Paint();
+    private static final Matrix SCRIM_MATRIX = new Matrix();
+    private static final LinearGradient HERO_LEFT_GRADIENT = new LinearGradient(
+        0f, 0f, 1f, 0f,
+        new int[]{0xff070707, 0xec070707, 0xb8070707, 0x4d070707, 0x00070707},
+        new float[]{0f, 0.26f, 0.50f, 0.74f, 1f},
+        Shader.TileMode.CLAMP
+    );
+    private static final LinearGradient HERO_BOTTOM_GRADIENT = new LinearGradient(
+        0f, 0f, 0f, 1f,
+        new int[]{0x00070707, 0x38070707, 0xb8070707, 0xf5070707, 0xff070707},
+        new float[]{0f, 0.35f, 0.68f, 0.90f, 1f},
+        Shader.TileMode.CLAMP
+    );
+    private static final LinearGradient HERO_TOP_GRADIENT = new LinearGradient(
+        0f, 0f, 0f, 1f,
+        new int[]{0x99070707, 0x00070707},
+        new float[]{0f, 1f},
+        Shader.TileMode.CLAMP
+    );
 
     static final class State {
         TvItem item;
@@ -88,6 +122,15 @@ final class DetailMeta {
         String creditsText = "";
         float creditsWidth;
         int creditsY = CREDITS_Y_NORMAL;
+
+        String resumeKey = "";
+        int resumePosSec = -1;
+        int resumeDurSec = -1;
+        boolean resumeCompleted;
+        int resumeSeason;
+        int resumeEpisode;
+        String progressText = "";
+        boolean progressCompleted;
     }
 
     private DetailMeta() {}
@@ -99,6 +142,11 @@ final class DetailMeta {
     }
 
     static boolean resolve(State st, TvItem item, JSONObject meta, List<TvItem> episodes, Tmdb.Summary tmdb) {
+        return resolve(st, item, meta, episodes, tmdb, null);
+    }
+
+    static boolean resolve(State st, TvItem item, JSONObject meta, List<TvItem> episodes, Tmdb.Summary tmdb, TvItem resume) {
+        boolean progressChanged = updateProgress(st, item == null ? null : resume);
         int metadataSize = meta == null ? 0 : meta.length();
         int episodeCount = episodes == null ? 0 : episodes.size();
         String portalLogo = meta != null && Tmdb.supports(item) ? meta.optString("logo", "") : "";
@@ -108,7 +156,7 @@ final class DetailMeta {
         boolean logoChanged = st.item != item || st.summary != tmdb || !portalLogo.equals(st.portalLogo);
         if (!logoChanged && !castChanged && portalPlot.equals(st.portalPlot) && portalDirector.equals(st.portalDirector)
                 && st.metadata == meta && st.episodes == episodes
-                && st.metadataSize == metadataSize && st.episodeCount == episodeCount) return false;
+                && st.metadataSize == metadataSize && st.episodeCount == episodeCount) return progressChanged;
         if (logoChanged) {
             st.portalLogo = portalLogo;
             String url = Tmdb.normalizeLogoUrl(portalLogo);
@@ -130,6 +178,35 @@ final class DetailMeta {
             st.creditsWidth = 0f;
         }
         return true;
+    }
+
+    static void drawHeroScrim(Cinema v, int height) {
+        if (v == null || v.g == null || height <= 0) return;
+        float h = height;
+
+        SCRIM_MATRIX.setScale(HERO_LEFT_SCRIM_WIDTH, 1f);
+        SCRIM_MATRIX.postTranslate(BACKDROP_START_X, 0f);
+        HERO_LEFT_GRADIENT.setLocalMatrix(SCRIM_MATRIX);
+        SCRIM_PAINT.setShader(HERO_LEFT_GRADIENT);
+        v.g.drawRect(BACKDROP_START_X, 0f, BACKDROP_START_X + HERO_LEFT_SCRIM_WIDTH, h, SCRIM_PAINT);
+
+        float bottomTop = h * HERO_BOTTOM_START_FRAC;
+        float bottomSpan = h - bottomTop;
+        if (bottomSpan > 0f) {
+            SCRIM_MATRIX.setScale(1f, bottomSpan);
+            SCRIM_MATRIX.postTranslate(0f, bottomTop);
+            HERO_BOTTOM_GRADIENT.setLocalMatrix(SCRIM_MATRIX);
+            SCRIM_PAINT.setShader(HERO_BOTTOM_GRADIENT);
+            v.g.drawRect(0f, bottomTop, HERO_WIDTH, h, SCRIM_PAINT);
+        }
+
+        float topH = Math.min(HERO_TOP_SCRIM_HEIGHT, h);
+        SCRIM_MATRIX.setScale(1f, topH);
+        HERO_TOP_GRADIENT.setLocalMatrix(SCRIM_MATRIX);
+        SCRIM_PAINT.setShader(HERO_TOP_GRADIENT);
+        v.g.drawRect(BACKDROP_START_X, 0f, HERO_WIDTH, topH, SCRIM_PAINT);
+
+        SCRIM_PAINT.setShader(null);
     }
 
     static void drawTitle(Cinema v, TvItem item, JSONObject meta) {
@@ -165,6 +242,20 @@ final class DetailMeta {
         float scaledWidth = Math.min(LOGO_MAX_WIDTH, width * scale);
         float scaledHeight = Math.min(LOGO_MAX_HEIGHT, height * scale);
         rect.set(TITLE_X, LOGO_BOTTOM - scaledHeight, TITLE_X + scaledWidth, LOGO_BOTTOM);
+    }
+
+    static void drawProgress(Cinema v, TvItem resume) {
+        if (v == null || resume == null) return;
+        boolean completed = resume.getCompleted();
+        if (!completed && (resume.getDuration() <= 0.0 || resume.getPosition() <= 0.0)) return;
+        v.bar(resume, PROGRESS_BAR_X, PROGRESS_BAR_Y, PROGRESS_BAR_W);
+        Panels panels = Panels.states.get(v);
+        State st = panels == null ? null : panels.detailMeta;
+        if (st == null || st.progressText.isEmpty()) return;
+        String rKey = resume.getKey();
+        if (rKey != null && !rKey.isEmpty() && !rKey.equals(st.resumeKey)) return;
+        v.text(st.progressText, PROGRESS_TEXT_X, PROGRESS_TEXT_Y, PROGRESS_TEXT_SIZE,
+            st.progressCompleted ? RATING_HIGH : WHITE, PROGRESS_TEXT_MAX_W, true);
     }
 
     static void draw(Cinema v, TvItem item) {
@@ -612,6 +703,68 @@ final class DetailMeta {
             end = text.offsetByCodePoints(end, -1);
         }
         return "";
+    }
+
+    static TvItem findResume(TvItem detail, List<TvItem> history) {
+        if (detail == null || history == null || history.isEmpty()) return null;
+        String detailKey = safe(detail.getKey());
+        String detailId = safe(detail.getId());
+        for (int i = 0; i < history.size(); i++) {
+            TvItem entry = history.get(i);
+            if (entry == null) continue;
+            if (!detailKey.isEmpty() && detailKey.equals(entry.getKey())) return entry;
+            if (!detailId.isEmpty() && detailId.equals(entry.getSeriesId())) return entry;
+        }
+        return null;
+    }
+
+    static String formatRemaining(TvItem resume) {
+        if (resume == null) return "";
+        boolean completed = resume.getCompleted();
+        double dur = finiteNonNegative(resume.getDuration());
+        double pos = finiteNonNegative(resume.getPosition());
+        if (!completed && (dur <= 0.0 || pos <= 0.0)) return "";
+        String prefix = resume.getSeason() > 0 && resume.getNumber() > 0
+            ? "T" + resume.getSeason() + " · E" + resume.getNumber() + " · "
+            : "";
+        double remSec = completed ? 0.0 : dur - pos;
+        if (completed || remSec <= 0.0) return prefix + "Visto";
+        int remMin = Math.max(1, (int) Math.ceil(remSec / 60.0));
+        if (remMin == 1) return prefix + "Resta 1 min";
+        if (remMin < 60) return prefix + "Restan " + remMin + " min";
+        int hours = remMin / 60;
+        int mins = remMin % 60;
+        if (mins == 0) return prefix + "Restan " + hours + " h";
+        return prefix + "Restan " + hours + " h " + mins + " min";
+    }
+
+    private static boolean updateProgress(State st, TvItem resume) {
+        String key = resume == null ? "" : safe(resume.getKey());
+        double dur = resume == null ? 0.0 : finiteNonNegative(resume.getDuration());
+        double pos = resume == null ? 0.0 : finiteNonNegative(resume.getPosition());
+        int posSec = resume == null ? -1 : (int) Math.floor(pos);
+        int durSec = resume == null ? -1 : (int) Math.floor(dur);
+        boolean completed = resume != null && resume.getCompleted();
+        int season = resume == null ? 0 : resume.getSeason();
+        int episode = resume == null ? 0 : resume.getNumber();
+        if (key.equals(st.resumeKey) && posSec == st.resumePosSec && durSec == st.resumeDurSec
+                && completed == st.resumeCompleted && season == st.resumeSeason && episode == st.resumeEpisode) {
+            return false;
+        }
+        st.resumeKey = key;
+        st.resumePosSec = posSec;
+        st.resumeDurSec = durSec;
+        st.resumeCompleted = completed;
+        st.resumeSeason = season;
+        st.resumeEpisode = episode;
+        st.progressText = formatRemaining(resume);
+        st.progressCompleted = resume != null && (completed || (dur > 0.0 && pos >= dur));
+        return true;
+    }
+
+    private static double finiteNonNegative(double value) {
+        if (Double.isNaN(value) || Double.isInfinite(value) || value < 0.0) return 0.0;
+        return value;
     }
 
     private static String safe(String s) {

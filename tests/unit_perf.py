@@ -150,16 +150,26 @@ public class ColorDrawable extends Drawable {
     public ColorDrawable(int c) {}
 }
 """,
+    "android/graphics/Matrix.java": """
+package android.graphics;
+public class Matrix {
+    public float sx = 1f, sy = 1f, tx = 0f, ty = 0f;
+    public void setScale(float sx, float sy) { this.sx = sx; this.sy = sy; this.tx = 0f; this.ty = 0f; }
+    public boolean postTranslate(float dx, float dy) { this.tx += dx; this.ty += dy; return true; }
+}
+""",
     "android/graphics/Shader.java": """
 package android.graphics;
 public class Shader {
     public enum TileMode { CLAMP }
+    public void setLocalMatrix(Matrix m) {}
 }
 """,
     "android/graphics/LinearGradient.java": """
 package android.graphics;
 public class LinearGradient extends Shader {
     public LinearGradient(float x0, float y0, float x1, float y1, int c0, int c1, TileMode t) {}
+    public LinearGradient(float x0, float y0, float x1, float y1, int[] colors, float[] positions, TileMode t) {}
 }
 """,
     "android/graphics/Typeface.java": """
@@ -241,6 +251,7 @@ public class Paint {
     public enum Style { FILL, STROKE }
     public enum Align { LEFT, CENTER, RIGHT }
     private float textSize;
+    public Paint() {}
     public Paint(int f) {}
     public void setColor(int c) {}
     public void setStrokeWidth(float w) {}
@@ -853,9 +864,9 @@ import org.json.*;
 
 class MockItem extends TvItem {
     String kind, name, key, poster, id = "", seriesId = "", category = "", quality = "", originalName = "";
-    boolean episode;
+    boolean episode, completed;
     int season, number, year;
-    double duration;
+    double duration, position;
     MockItem(String k, String n, String keyVal) { kind = k; name = n; key = keyVal; id = keyVal; }
     MockItem(String k, String n, String keyVal, boolean ep, int s, int num) {
         kind = k; name = n; key = keyVal; id = keyVal; episode = ep; season = s; number = num;
@@ -874,6 +885,8 @@ class MockItem extends TvItem {
     int getNumber() { return number; }
     int getYear() { return year; }
     double getDuration() { return duration; }
+    double getPosition() { return position; }
+    boolean getCompleted() { return completed; }
 }
 
 class MockCtrl extends NativeTvController {
@@ -1043,6 +1056,8 @@ class MockCtrl extends NativeTvController {
 class MockCinema extends Cinema {
     List<String> drawnTexts = new ArrayList<>();
     int boxCalls = 0;
+    int barCalls = 0;
+    float lastBarX, lastBarY, lastBarW;
     int prepareQueryCalls = 0;
     int gridDrawCalls = 0;
     int resultCount = 0;
@@ -1060,6 +1075,7 @@ class MockCinema extends Cinema {
     void text(String s, float x, float y, float size, int color, float w, boolean bold) { drawnTexts.add(s); }
     void button(String s, int l, int top, int w, boolean f) { drawnTexts.add(s); }
     void box(float l, float y, float w, float h, int col, float radius) { boxCalls++; }
+    void bar(TvItem t, float x, float y, float w) { barCalls++; lastBarX = x; lastBarY = y; lastBarW = w; }
     void fade(float x, float y, float w, float h, int a, int b, boolean vertical) {}
     void pic(String url, float x, float y, float w, float h, boolean fit) {}
     void plot(String s, int x, int y, int width) {}
@@ -3355,6 +3371,140 @@ public class SuiteTv {
         }
     }
 
+    static void testHeroScrimAndProgress() throws Exception {
+        MockCtrl ctrl = new MockCtrl();
+        List<float[]> rects = new ArrayList<>();
+        List<Float> textXs = new ArrayList<>();
+        List<Float> textYs = new ArrayList<>();
+        List<Float> textSizes = new ArrayList<>();
+        List<Integer> textColors = new ArrayList<>();
+        MockCinema v = new MockCinema(ctrl) {
+            @Override void text(String text, float x, float y, float size, int color, float width, boolean bold) {
+                super.text(text, x, y, size, color, width, bold);
+                textXs.add(x);
+                textYs.add(y);
+                textSizes.add(size);
+                textColors.add(color);
+            }
+        };
+        v.g = new Canvas() {
+            @Override public void drawRect(float l, float t, float r, float b, android.graphics.Paint p) {
+                rects.add(new float[]{l, t, r, b});
+            }
+        };
+
+        // 1. Degradado multicapa del backdrop (drawHeroScrim)
+        DetailMeta.drawHeroScrim(null, 555);
+        DetailMeta.drawHeroScrim(v, 0);
+        DetailMeta.drawHeroScrim(v, -20);
+        assert rects.isEmpty();
+
+        for (int h : new int[]{555, 470, 320, 50}) {
+            rects.clear();
+            DetailMeta.drawHeroScrim(v, h);
+            assert rects.size() == 3 : "Esperados 3 velos para h=" + h;
+            float[] left = rects.get(0);
+            float[] bottom = rects.get(1);
+            float[] top = rects.get(2);
+            assert left[0] == 320f && left[1] == 0f && left[2] == 1120f && left[3] == h;
+            assert bottom[0] == 0f && Math.abs(bottom[1] - h * 0.36f) < 0.01f && bottom[2] == 1280f && bottom[3] == h;
+            assert top[0] == 320f && top[1] == 0f && top[2] == 1280f && top[3] == Math.min(84f, h);
+        }
+
+        // 2. Búsqueda de elemento reanudable (findResume)
+        MockItem movie = new MockItem("movie", "El Grinch", "mov-grinch");
+        MockItem movieHist = new MockItem("movie", "El Grinch", "mov-grinch");
+        movieHist.duration = 6000.0;
+        movieHist.position = 3480.0; // restan 2520s = 42 min
+
+        MockItem series = new MockItem("series", "El juego del calamar", "ser-squid");
+        series.id = "sq-1";
+        MockItem epHist = new MockItem("series", "Luz roja", "ep-sq-1-3", true, 1, 3);
+        epHist.seriesId = "sq-1";
+        epHist.duration = 3600.0;
+        epHist.position = 2160.0; // restan 1440s = 24 min
+
+        List<TvItem> history = Arrays.<TvItem>asList(movieHist, epHist);
+        assert DetailMeta.findResume(null, history) == null;
+        assert DetailMeta.findResume(movie, Collections.<TvItem>emptyList()) == null;
+        assert DetailMeta.findResume(movie, history) == movieHist;
+        assert DetailMeta.findResume(series, history) == epHist;
+        assert DetailMeta.findResume(new MockItem("movie", "Otra", "mov-other"), history) == null;
+
+        // 3. Formateo del tiempo restante (formatRemaining)
+        assert "".equals(DetailMeta.formatRemaining(null));
+        MockItem noProg = new MockItem("movie", "Sin progreso", "mov-none");
+        noProg.duration = 5400.0;
+        noProg.position = 0.0;
+        assert "".equals(DetailMeta.formatRemaining(noProg));
+        noProg.duration = 0.0;
+        noProg.position = 120.0;
+        assert "".equals(DetailMeta.formatRemaining(noProg));
+
+        assert "Restan 42 min".equals(DetailMeta.formatRemaining(movieHist));
+        MockItem oneMin = new MockItem("movie", "Final", "mov-1m");
+        oneMin.duration = 3600.0; oneMin.position = 3570.0;
+        assert "Resta 1 min".equals(DetailMeta.formatRemaining(oneMin));
+        MockItem oneHourQuarter = new MockItem("movie", "Larga", "mov-1h15");
+        oneHourQuarter.duration = 5400.0; oneHourQuarter.position = 900.0;
+        assert "Restan 1 h 15 min".equals(DetailMeta.formatRemaining(oneHourQuarter));
+        MockItem twoHours = new MockItem("movie", "Épica", "mov-2h");
+        twoHours.duration = 7800.0; twoHours.position = 600.0;
+        assert "Restan 2 h".equals(DetailMeta.formatRemaining(twoHours));
+        MockItem finished = new MockItem("movie", "Vista", "mov-done");
+        finished.completed = true;
+        assert "Visto".equals(DetailMeta.formatRemaining(finished));
+        MockItem atEnd = new MockItem("movie", "Tope", "mov-end");
+        atEnd.duration = 3600.0; atEnd.position = 3600.0;
+        assert "Visto".equals(DetailMeta.formatRemaining(atEnd));
+
+        assert "T1 · E3 · Restan 24 min".equals(DetailMeta.formatRemaining(epHist));
+        epHist.completed = true;
+        assert "T1 · E3 · Visto".equals(DetailMeta.formatRemaining(epHist));
+        epHist.completed = false;
+
+        // 4. Sincronización desde Panels.sync + drawProgress
+        ctrl.detail = movie;
+        ctrl.histItems = new ArrayList<TvItem>(history);
+        Panels panels = Panels.of(v);
+        panels.sync(v);
+        assert "Restan 42 min".equals(panels.detailMeta.progressText);
+        assert !panels.detailMeta.progressCompleted;
+
+        v.drawnTexts.clear(); textXs.clear(); textYs.clear(); textSizes.clear(); textColors.clear();
+        v.barCalls = 0;
+        DetailMeta.drawProgress(v, movieHist);
+        assert v.barCalls == 1 && v.lastBarX == 54f && v.lastBarY == 304f && v.lastBarW == 248f;
+        assert v.drawnTexts.equals(Arrays.asList("Restan 42 min"));
+        assert textXs.get(0) == 314f && textYs.get(0) == 310f && textSizes.get(0) == 15f;
+        assert textColors.get(0) == DetailMeta.WHITE;
+
+        // Actualización al cambiar posición y al completar
+        movieHist.position = 5400.0; // restan 10 min
+        assert DetailMeta.resolve(panels.detailMeta, movie, null, null, null, movieHist);
+        assert "Restan 10 min".equals(panels.detailMeta.progressText);
+        assert !DetailMeta.resolve(panels.detailMeta, movie, null, null, null, movieHist);
+
+        movieHist.completed = true;
+        assert DetailMeta.resolve(panels.detailMeta, movie, null, null, null, movieHist);
+        assert "Visto".equals(panels.detailMeta.progressText) && panels.detailMeta.progressCompleted;
+        v.drawnTexts.clear(); textColors.clear(); v.barCalls = 0;
+        DetailMeta.drawProgress(v, movieHist);
+        assert v.barCalls == 1 && v.drawnTexts.equals(Arrays.asList("Visto"));
+        assert textColors.get(0) == DetailMeta.RATING_HIGH;
+
+        // Omisión limpia sin progreso válido o con clave distinta
+        v.drawnTexts.clear(); v.barCalls = 0;
+        DetailMeta.drawProgress(v, null);
+        DetailMeta.drawProgress(v, noProg);
+        assert v.barCalls == 0 && v.drawnTexts.isEmpty();
+
+        MockItem mismatched = new MockItem("movie", "Otra", "mov-mismatch");
+        mismatched.duration = 3600.0; mismatched.position = 600.0;
+        DetailMeta.drawProgress(v, mismatched);
+        assert v.barCalls == 1 && v.drawnTexts.isEmpty();
+    }
+
     static void testTmdbSharedCredential() throws Exception {
         MockCtrl ctrl = new MockCtrl();
         MockCinema v = new MockCinema(ctrl);
@@ -3414,6 +3564,7 @@ public class SuiteTv {
         testDetailSynopsis();
         testDetailDrawing();
         testDetailTitle();
+        testHeroScrimAndProgress();
         testTmdbSharedCredential();
         testPanels();
         testModals();
@@ -3439,6 +3590,8 @@ def verify_bytecode(out_dir: Path) -> None:
     plot_draw = javap_detail.split("static void drawPlot(", 1)[1].split("\n\n", 1)[0]
     title_draw = javap_detail.split("static void drawTitle(", 1)[1].split("\n\n", 1)[0]
     logo_draw = javap_detail.split("static boolean drawLogo(", 1)[1].split("\n\n", 1)[0]
+    scrim_draw = javap_detail.split("static void drawHeroScrim(", 1)[1].split("\n\n", 1)[0]
+    progress_draw = javap_detail.split("static void drawProgress(", 1)[1].split("\n\n", 1)[0]
     title_descriptor = re.search(r"descriptor: (\S+)", title_draw)[1]
     cinema_detail = cinema_code.split(".method detail()V", 1)[1].split(".end method", 1)[0]
     assert f"Lcom/xupertv/plus/tv/DetailMeta;->drawTitle{title_descriptor}" in cinema_detail
@@ -3449,12 +3602,12 @@ def verify_bytecode(out_dir: Path) -> None:
     assert "if-eqz v1, :cond_a" in episode_block
     assert f"Lcom/xupertv/plus/tv/DetailMeta;->draw{descriptor}" in detail_block
     assert "Cinema;->plot(" not in cinema_detail
-    assert "const/high16 v2, 0x43980000" in detail_block
+    assert "Lcom/xupertv/plus/tv/DetailMeta;->drawProgress(Lcom/xupertv/plus/tv/Cinema;Lcom/xupertv/plus/tv/TvItem;)V" in detail_block
     assert "mul-int/lit8 v2, v7, 0x32" in detail_block and "add-int/lit16 v3, v2, 0x13e" in detail_block
     assert "const/high16 v3, 0x44090000" in detail_block and "const/16 v9, 0x235" in detail_block
-    for body in (detail_draw, detail_draw_state, plot_draw, title_draw, logo_draw):
+    for body in (detail_draw, detail_draw_state, plot_draw, title_draw, logo_draw, scrim_draw, progress_draw):
         assert not re.search(r"^\s*\d+:\s+(?:new|newarray|anewarray|multianewarray)\b", body, re.M), body
-        assert not re.search(r"//.*(?:rebuild|resolve|prefetch|cachedSummary)", body), body
+        assert not re.search(r"//.*(?:rebuild|resolve|prefetch|cachedSummary|formatRemaining|findResume)", body), body
     cinema_refs = set(re.findall(r"com/xupertv/plus/tv/Cinema\.([\w$]+):([^\s]+)", javap_panels))
     assert len(cinema_refs) >= 25
     for name, desc in cinema_refs:
@@ -3547,6 +3700,27 @@ def verify_bytecode(out_dir: Path) -> None:
     # Confirmar eliminación de Vista clásica en Cinema.smali
     assert "Vista cl\\u00e1sica" not in cinema_code, "Cinema.smali aún contiene el toast de Vista clásica"
     assert '"classic22"' not in cinema_code, "Cinema.smali aún lee/escribe la preferencia classic22"
+
+    # Confirmar ausencia de asignaciones en DetailMeta.drawHeroScrim y delegación desde Cinema.hero
+    javap_detail = subprocess.check_output(
+        ["javap", "-c", "-p", str(out_dir / "com/xupertv/plus/tv/DetailMeta.class")]
+    ).decode("latin-1").replace("\r\n", "\n")
+    for mname in (
+        "static void drawHeroScrim(com.xupertv.plus.tv.Cinema, int);",
+        "static void drawProgress(com.xupertv.plus.tv.Cinema, com.xupertv.plus.tv.TvItem);",
+        "static void drawTitle(com.xupertv.plus.tv.Cinema, com.xupertv.plus.tv.TvItem, org.json.JSONObject);",
+        "private static boolean drawLogo(com.xupertv.plus.tv.Cinema, android.graphics.Bitmap);",
+        "static void draw(com.xupertv.plus.tv.Cinema, com.xupertv.plus.tv.TvItem);",
+        "private static void drawState(com.xupertv.plus.tv.Cinema, com.xupertv.plus.tv.DetailMeta$State);",
+        "private static void drawPlot(com.xupertv.plus.tv.Cinema, java.lang.String[], int);",
+    ):
+        start_idx = javap_detail.index(mname)
+        end_idx = javap_detail.find("\n\n", start_idx)
+        body = javap_detail[start_idx:] if end_idx < 0 else javap_detail[start_idx:end_idx]
+        for line in body.splitlines():
+            assert " new " not in line, f"Asignación innecesaria en DetailMeta.{mname}: {line}"
+    assert "Lcom/xupertv/plus/tv/DetailMeta;->drawHeroScrim(Lcom/xupertv/plus/tv/Cinema;I)V" in cinema_code, "Cinema.hero debe delegar en DetailMeta.drawHeroScrim"
+    assert "Lcom/xupertv/plus/tv/DetailMeta;->drawProgress(Lcom/xupertv/plus/tv/Cinema;Lcom/xupertv/plus/tv/TvItem;)V" in cinema_code, "Cinema.detail debe delegar en DetailMeta.drawProgress"
 
     # Confirmar ausencia de asignaciones en todos los métodos de dibujo de Modals.java y sellado de v.base
     javap_modals = subprocess.check_output(
