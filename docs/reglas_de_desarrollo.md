@@ -12,6 +12,17 @@ Este documento define las normas obligatorias para evolucionar **XUPER FF** de f
    * Todo documento informativo, análisis o plan debe guardarse dentro de `docs/` para que nunca afecte el compilado ni el empaquetado del APK.
    * Los recursos visuales del canal de pruebas viven en `branding/pruebas/` y solo se inyectan cuando `BUILD_FLAVOR=pruebas`, sin alterar jamás el canal `oficial`.
 4. **Secretos fuera del repositorio**: nunca subir almacenes de claves (`*.keystore`, `*.jks`, `*.p12`), archivos de contraseña (`*.pass`), certificados ni `.env`.
+5. **Cierre obligatorio de todo plan de desarrollo (`plan_de_desarrollo.md`)**:
+   * Al completar todas las fases y condiciones de `docs/plan_de_desarrollo.md`, es obligatorio:
+     1. Marcar todas las tareas y fases completadas (`[x]`) en `docs/plan_de_desarrollo.md`.
+     2. Marcar como **completada** la propuesta correspondiente en `docs/mejoras_propuestas.md` (cuando el plan se base en una propuesta registrada allí).
+     3. **Compilar y firmar una nueva APK del canal `pruebas`** (`com.xupertv.ffpr.tv` — `Xuper PR`) incrementando `VERSION_CODE` y con `VERSION_NAME` de 5 caracteres exactos conforme a [`reglas_de_compilación.md`](reglas_de_compilación.md), verificando `apksigner verify` (v2/v3), `zipalign -c -p 4`, `aapt2 dump badging` y `0` clases duplicadas en DEX, y actualizando el registro de versiones en la Sección 7 de [`reglas_de_compilación.md`](reglas_de_compilación.md).
+6. **Control de seguimiento obligatorio en `docs/mejoras_propuestas.md`**:
+   * `docs/mejoras_propuestas.md` debe mantener un seguimiento estructurado con casillas de verificación (`- [ ]` / `- [x]`) equivalente al de `docs/plan_de_desarrollo.md`:
+     * Incluir al inicio una sección de **Seguimiento general** con el estado de cada propuesta (`Pendiente`, `En curso` o `Completada` junto a `versionName` y `versionCode` cuando aplique).
+     * Listar cada criterio/entregable de cada propuesta con casillas `- [ ]` / `- [x]`.
+     * Al crear un `plan_de_desarrollo.md` basado en una propuesta, cambiar su estado a **`En curso`**; al cerrar el plan, marcar todas sus casillas como `- [x]` y actualizar su estado a **`Completada`** con la versión de pruebas compilada y validada.
+     * Toda nueva propuesta añadida al documento debe seguir este mismo formato y conservar el registro de propuestas completadas del ciclo activo.
 
 ---
 

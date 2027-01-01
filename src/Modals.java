@@ -51,7 +51,8 @@ final class Modals {
         "libVLC (VideoLAN)",
         "FFmpeg / FFmpegKit",
         "AndroidX & Kotlin Runtime",
-        "Catálogo RD & Guía EPG"
+        "Catálogo RD & Guía EPG",
+        "The Movie Database (TMDB)"
     };
     static final String[] LICENSE_BODIES = {
         "Interfaz optimizada para Fire TV y Android TV con navegación D-pad y paneles nativos.",
@@ -59,7 +60,8 @@ final class Modals {
         "Motor de reproducción compatible para códecs extendidos — Licencia LGPL 2.1.",
         "Procesamiento local de descargas y grabaciones — Licencias LGPL / GPL.",
         "Componentes base de Android, compatibilidad y concurrencia — Licencia Apache 2.0.",
-        "Canales de TV en vivo y guía electrónica con caché local inteligente."
+        "Canales de TV en vivo y guía electrónica con caché local inteligente.",
+        Tmdb.CREDIT
     };
 
     static final String[] PIN_KEYS = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "Borrar", "0", "OK"};
@@ -264,6 +266,7 @@ final class Modals {
         } else if ("licenses".equals(kind)) {
             active = "licenses";
             updateLicenseScrollLabel();
+            Tmdb.loadCreditLogo(v);
         } else if ("profiles".equals(kind) || "profile-edit".equals(kind)) {
             active = "profiles";
             refreshProfiles(c);
@@ -1043,7 +1046,8 @@ final class Modals {
             v.box(174, top, 916, 72, ROW_BG, 8);
             v.box(174, top + 12, 4, 48, RED, 2);
             v.text(LICENSE_TITLES[i], 196, top + 30, 20, WHITE, 876, true);
-            v.text(LICENSE_BODIES[i], 196, top + 56, 16, DIM, 876, false);
+            v.text(LICENSE_BODIES[i], 196, top + 56, 16, DIM, 795, false);
+            if (i == total - 1) Tmdb.drawCreditLogo(v, top);
         }
 
         if (total > LICENSES_VISIBLE) {

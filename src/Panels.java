@@ -79,7 +79,9 @@ public final class Panels {
         int s=(int)Math.max(0,t);
         return String.format(Locale.US,"%d:%02d:%02d",s/3600,s/60%60,s%60);
     }
-    String page="",playing="",sheet="",dlMessage="",lastSearchQuery="",backupStatus="",zapTitle="",zapCounter="",zapProgram="",zapSchedule="",nextEpisodeLabel="",dismissedNextKey="",appVersion="2.3";
+    String page="",playing="",sheet="",detailKey="",dlMessage="",lastSearchQuery="",backupStatus="",zapTitle="",zapCounter="",zapProgram="",zapSchedule="",nextEpisodeLabel="",dismissedNextKey="",appVersion="2.3";
+    final DetailMeta.State detailMeta=new DetailMeta.State();
+    String detailTmdbKey="";
     int sub,index,lastMoreIndex,filter,action,signature,hudSig,multiTarget,multiIndex,dlAction,searchIdx;
     boolean group,delete,football,hud,details,multiPicker,dlOnList,lastDlRunning,searchPanel,searchDelete,searchVoiceFocus,zapBanner,nextPrompt;
     volatile boolean backupBusy,engineSwitching;
@@ -458,7 +460,21 @@ public final class Panels {
             int sig=hudState(c);
             if(sig!=hudSig){hudSig=sig;v.invalidate();}
         }else hudSig=0;
-        if(details&&c.getDetail()==null){details=false;index=0;v.invalidate();}
+        TvItem det=c.getDetail();
+        if(details&&det==null){details=false;index=0;v.invalidate();}
+        if(det!=detailMeta.item){
+            String keyForDetail=det==null?null:det.getKey();
+            String tmdbKey=Tmdb.cacheKey(det);
+            if(!Objects.equals(keyForDetail,detailKey)||!tmdbKey.equals(detailTmdbKey)){
+                detailKey=keyForDetail;
+                detailTmdbKey=tmdbKey;
+                if(!tmdbKey.isEmpty())Tmdb.prefetch(v,det,tmdbKey);
+            }
+        }
+        if(DetailMeta.resolve(detailMeta,det,det==null?null:c.getMetadata(),
+                det!=null&&"series".equals(det.getKind())?c.getEpisodes():null,Tmdb.cachedSummary(detailTmdbKey))){
+            v.invalidate();
+        }
         String rawModal=c.getTrailerId().isEmpty()?c.getModal():"";
         if(!rawModal.isEmpty()&&Modals.handles(rawModal)){
             c.setModal("");
@@ -552,7 +568,11 @@ public final class Panels {
             boolean isSeries=d!=null&&"series".equals(d.getKind());
             String first=isSeries?"Episodio al azar":"Descargar película";
             String second=trailer(v.c).isEmpty()?"Tráiler no disponible":"Ver tráiler";
-            if(inHistory(v.c,d))return new String[]{first,second,"Quitar de Continuar viendo","Volver"};
+            boolean history=inHistory(v.c,d);
+            if(Tmdb.supports(d))return history
+                ?new String[]{first,second,"Quitar de Continuar viendo",Tmdb.INFO,"Volver"}
+                :new String[]{first,second,Tmdb.INFO,"Volver"};
+            if(history)return new String[]{first,second,"Quitar de Continuar viendo","Volver"};
             return new String[]{first,second,"Volver"};
         }
         if(page.equals("more"))return MORE;
@@ -563,7 +583,7 @@ public final class Panels {
             case 3:return new String[]{"Cancelar","Recargar biblioteca"};
             case 4:return new String[]{"Exportar configuración","Importar configuración","Volver"};
             case 5:return new String[]{"Cancelar","Cerrar sesión"};
-            default:return new String[]{"Modo ligero   ·   "+on(v.light),"Reproducción","Cambiar de perfil","Control parental","Red","Recargar biblioteca","Respaldo de datos","Licencias","Cerrar sesión"};
+            default:return new String[]{"Modo ligero   ·   "+on(v.light),"Reproducción","Cambiar de perfil","Control parental","Red","Recargar biblioteca","Respaldo de datos","Licencias","Cerrar sesión","TMDB"};
         }
     }
     static String on(boolean val){return val?"Activado":"Desactivado";}
@@ -581,6 +601,7 @@ public final class Panels {
                 if(i==0){if("series".equals(d.getKind()))c.playRandomEpisodeOfSeries(d);else{lastDownloadItem=d;c.probeDownload(d);}}
                 else if(i==1&&!trailer(c).isEmpty())c.trailer(trailer(c));
                 else if(i==2&&inHistory(c,d)){c.hide(d);c.setNotice("Quitado de Continuar viendo.");}
+                else if(Tmdb.supports(d)&&i==(inHistory(c,d)?3:2))Tmdb.show(v,d);
             }
             details=false;index=0;return;
         }
@@ -616,6 +637,7 @@ public final class Panels {
         else if(i==7)modals.open(v,"licenses",appVersion);
         else if(i==6){sub=4;index=0;backupStatus="";}
         else if(i==8){sub=5;index=0;}
+        else if(i==9)Tmdb.configure(v);
         else{sub=i==1?1:i==3?2:3;index=0;}
     }
     boolean options(){return details||page.equals("settings")||page.equals("more");}
@@ -1070,7 +1092,7 @@ public final class Panels {
         TvItem d=details?v.c.getDetail():null;
         String heading=details?(d==null||d.getName()==null?"":d.getName()):names[pos];
         v.box(600,208,5,53,RED,2);v.text(heading,628,246,29,WHITE,580,true);
-        String help=details?"Elige una acción o pulsa Atrás para volver a la ficha.":more?HELP[pos]:sub==1?"Configura el vídeo, los subtítulos y el inicio automático del siguiente episodio.":sub==2?"Usa el PIN del perfil para administrar el acceso.":sub==3?"La actualización de la biblioteca puede tardar varios minutos.":sub==4?(backupStatus.isEmpty()?"Exporta o importa tus preferencias, favoritos y búsquedas en formato JSON para migrar entre versiones o canales.":backupStatus):sub==5?"Cierra la sesión de tu cuenta en este dispositivo. Tendrás que volver a iniciar sesión para acceder al catálogo.":new String[]{"Reduce el tamaño de las portadas y muestra una miniatura al avanzar.","Vídeo, subtítulos y reproducción automática.","Elige, crea o edita un perfil.","Protege canales y categorías con un PIN.","Consulta el estado de la conexión.","Actualiza los títulos y canales desde el servidor.","Exporta o importa tus preferencias, favoritos y búsquedas en un archivo JSON.","Licencias de los componentes.","Cierra la sesión de tu cuenta actual en este dispositivo."}[pos];
+        String help=details?"Elige una acción o pulsa Atrás para volver a la ficha.":more?HELP[pos]:sub==1?"Configura el vídeo, los subtítulos y el inicio automático del siguiente episodio.":sub==2?"Usa el PIN del perfil para administrar el acceso.":sub==3?"La actualización de la biblioteca puede tardar varios minutos.":sub==4?(backupStatus.isEmpty()?"Exporta o importa tus preferencias, favoritos y búsquedas en formato JSON para migrar entre versiones o canales.":backupStatus):sub==5?"Cierra la sesión de tu cuenta en este dispositivo. Tendrás que volver a iniciar sesión para acceder al catálogo.":new String[]{"Reduce el tamaño de las portadas y muestra una miniatura al avanzar.","Vídeo, subtítulos y reproducción automática.","Elige, crea o edita un perfil.","Protege canales y categorías con un PIN.","Consulta el estado de la conexión.","Actualiza los títulos y canales desde el servidor.","Exporta o importa tus preferencias, favoritos y búsquedas en un archivo JSON.","Licencias de los componentes.","Cierra la sesión de tu cuenta actual en este dispositivo.","Configura la credencial de TMDB que comparten todos los perfiles."}[pos];
         v.plot(help,630,309,520);v.text(v.profile()+"    /    XUPER FF "+appVersion,630,582,18,DIM,535,false);
     }
     void drawList(Cinema v){

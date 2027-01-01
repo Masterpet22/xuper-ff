@@ -23,15 +23,29 @@ import android.content.Context;
 import android.content.DialogInterface;
 import android.view.View;
 public class AlertDialog extends Dialog {
+    public static CharSequence lastTitle;
+    public static CharSequence lastNeutralLabel;
+    public static CharSequence[] lastItems;
+    public static DialogInterface.OnClickListener lastNeutralAction;
+    public static DialogInterface.OnClickListener lastItemAction;
     public AlertDialog(Context c) { super(c); }
     public void show() {}
     public void dismiss() {}
+    public void setMessage(CharSequence t) {}
     public static class Builder {
-        public Builder(Context c) {}
-        public Builder setTitle(CharSequence t) { return this; }
+        public Builder(Context c) {
+            lastNeutralLabel = null;
+            lastNeutralAction = null;
+            lastItems = null;
+            lastItemAction = null;
+        }
+        public Builder setTitle(CharSequence t) { lastTitle = t; return this; }
+        public Builder setMessage(CharSequence t) { return this; }
         public Builder setView(View v) { return this; }
         public Builder setPositiveButton(CharSequence t, DialogInterface.OnClickListener l) { return this; }
         public Builder setNegativeButton(CharSequence t, DialogInterface.OnClickListener l) { return this; }
+        public Builder setNeutralButton(CharSequence t, DialogInterface.OnClickListener l) { lastNeutralLabel = t; lastNeutralAction = l; return this; }
+        public Builder setItems(CharSequence[] t, DialogInterface.OnClickListener l) { lastItems = t; lastItemAction = l; return this; }
         public AlertDialog create() { return new AlertDialog(null); }
     }
 }
@@ -40,6 +54,14 @@ public class AlertDialog extends Dialog {
 package android.content;
 public interface DialogInterface {
     interface OnClickListener { void onClick(DialogInterface d, int which); }
+    interface OnDismissListener { void onDismiss(DialogInterface d); }
+}
+""",
+    "android/text/InputType.java": """
+package android.text;
+public interface InputType {
+    int TYPE_CLASS_TEXT = 1;
+    int TYPE_TEXT_VARIATION_PASSWORD = 128;
 }
 """,
     "android/view/inputmethod/EditorInfo.java": """
@@ -72,6 +94,7 @@ import android.content.Context;
 public class EditText extends TextView {
     public EditText(Context c) { super(c); }
     public void setSelection(int index) {}
+    public void setInputType(int type) {}
 }
 """,
     "android/app/Activity.java": """
@@ -85,6 +108,7 @@ public class Activity extends Context {
     "android/app/Dialog.java": """
 package android.app;
 import android.content.Context;
+import android.content.DialogInterface;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.Window;
@@ -99,6 +123,7 @@ public class Dialog {
     public void show() { showing = true; }
     public void dismiss() { showing = false; }
     public boolean isShowing() { return showing; }
+    public void setOnDismissListener(DialogInterface.OnDismissListener l) {}
     public void onBackPressed() {}
     public boolean dispatchKeyEvent(KeyEvent e) { return false; }
 }
@@ -166,6 +191,7 @@ public class BitmapFactory {
         public Bitmap.Config inPreferredConfig;
     }
     public static Bitmap decodeFile(String p) { return new Bitmap(); }
+    public static Bitmap decodeStream(java.io.InputStream in) { return new Bitmap(); }
     public static Bitmap decodeByteArray(byte[] data, int offset, int length, Options opts) {
         if (data == null || length <= 0 || offset < 0 || offset + length > data.length) return null;
         int w = 0, h = 0;
@@ -209,11 +235,16 @@ public class Paint {
     public static final int ANTI_ALIAS_FLAG = 1, FILTER_BITMAP_FLAG = 2;
     public enum Style { FILL, STROKE }
     public enum Align { LEFT, CENTER, RIGHT }
+    private float textSize;
     public Paint(int f) {}
     public void setColor(int c) {}
     public void setStrokeWidth(float w) {}
     public void setStyle(Style s) {}
-    public void setTextSize(float s) {}
+    public void setTextSize(float s) { textSize = s; }
+    public float measureText(String text) { return text.length() * textSize / 2f; }
+    public int breakText(String text, boolean forward, float width, float[] measuredWidth) {
+        return Math.max(0, Math.min(text.length(), (int) (width / (textSize / 2f))));
+    }
     public void setTextAlign(Align a) {}
     public void setTypeface(Typeface t) {}
     public Shader setShader(Shader s) { return s; }
@@ -337,9 +368,11 @@ public interface SharedPreferences {
     interface Editor {
         Editor putBoolean(String k, boolean v);
         Editor putString(String k, String v);
+        Editor remove(String k);
         void apply();
     }
     Editor edit();
+    java.util.Map<String, ?> getAll();
     boolean getBoolean(String k, boolean def);
     String getString(String k, String def);
 }
@@ -372,12 +405,15 @@ public class Context {
     public File getCacheDir() { return null; }
     public File getFilesDir() { return null; }
     public File getExternalFilesDir(String type) { return null; }
+    public android.content.res.AssetManager getAssets() { return new android.content.res.AssetManager(); }
     public SharedPreferences getSharedPreferences(String name, int mode) {
         return new SharedPreferences() {
+            public Map<String, ?> getAll() { return new HashMap<>(spMap); }
             public Editor edit() {
                 return new Editor() {
                     public Editor putBoolean(String k, boolean v) { spMap.put(k, v); return this; }
                     public Editor putString(String k, String v) { spMap.put(k, v); return this; }
+                    public Editor remove(String k) { spMap.remove(k); return this; }
                     public void apply() {}
                 };
             }
@@ -390,6 +426,14 @@ public class Context {
                 return o instanceof String ? (String) o : def;
             }
         };
+    }
+}
+""",
+    "android/content/res/AssetManager.java": """
+package android.content.res;
+public class AssetManager {
+    public java.io.InputStream open(String name) throws java.io.IOException {
+        throw new java.io.FileNotFoundException(name);
     }
 }
 """,
@@ -597,6 +641,7 @@ public class JSONObject {
         if (v instanceof Boolean || v instanceof Number || v instanceof JSONObject || v instanceof JSONArray) return String.valueOf(v);
         return '"' + String.valueOf(v).replace("\\\\", "\\\\\\\\").replace("\\"", "\\\\\\"") + '"';
     }
+    public int length() { return map.size(); }
     public boolean has(String k) { return map.containsKey(k); }
     public JSONObject put(String k, Object v) { map.put(k, v); return this; }
     public String optString(String k) { return optString(k, ""); }
@@ -801,7 +846,7 @@ import org.json.*;
 class MockItem extends TvItem {
     String kind, name, key, poster, id = "", seriesId = "", category = "", quality = "", originalName = "";
     boolean episode;
-    int season, number;
+    int season, number, year;
     MockItem(String k, String n, String keyVal) { kind = k; name = n; key = keyVal; id = keyVal; }
     MockItem(String k, String n, String keyVal, boolean ep, int s, int num) {
         kind = k; name = n; key = keyVal; id = keyVal; episode = ep; season = s; number = num;
@@ -818,6 +863,7 @@ class MockItem extends TvItem {
     String getOriginalName() { return originalName; }
     int getSeason() { return season; }
     int getNumber() { return number; }
+    int getYear() { return year; }
 }
 
 class MockCtrl extends NativeTvController {
@@ -1532,7 +1578,8 @@ public class SuiteTv {
         // Navegar a Ajustes -> Respaldo de datos (sub == 4) y volver
         v.page = "settings";
         Panels.update(v);
-        assert Panels.of(v).menu(v).length == 9 && "Respaldo de datos".equals(Panels.of(v).menu(v)[6]) && "Cerrar sesión".equals(Panels.of(v).menu(v)[8]);
+        assert Panels.of(v).menu(v).length == 10 && "Respaldo de datos".equals(Panels.of(v).menu(v)[6]) && "Cerrar sesión".equals(Panels.of(v).menu(v)[8]);
+        assert "TMDB".equals(Panels.of(v).menu(v)[9]);
         Panels.of(v).index = 6;
         Panels.of(v).select(v);
         assert Panels.of(v).sub == 4 && Panels.of(v).menu(v).length == 3;
@@ -1562,12 +1609,16 @@ public class SuiteTv {
         ctrl.detail = histMovie;
         ctrl.histItems.clear();
         Panels.details(v);
-        assert Panels.of(v).menu(v).length == 3;
-        Panels.of(v).details = false;
+        assert Panels.of(v).menu(v).length == 4 && Tmdb.INFO.equals(Panels.of(v).menu(v)[2]);
+        Panels.of(v).index = 2;
+        Panels.of(v).select(v);
+        assert "Configurar TMDB".equals(android.app.AlertDialog.lastTitle);
+        assert !Panels.of(v).details;
         ctrl.histItems.add(histMovie);
         Panels.details(v);
         String[] detailMenu = Panels.of(v).menu(v);
-        assert detailMenu.length == 4 && "Quitar de Continuar viendo".equals(detailMenu[2]);
+        assert detailMenu.length == 5 && "Quitar de Continuar viendo".equals(detailMenu[2]);
+        assert Tmdb.INFO.equals(detailMenu[3]);
         ctrl.hiddenKeys.clear();
         ctrl.controlCalls.clear();
         Panels.of(v).index = 2;
@@ -2781,6 +2832,171 @@ public class SuiteTv {
         assert ctrl.playedCalls.contains("sig-2") && !p.modals.isOpen();
     }
 
+    static void testTmdb() throws Exception {
+        String token = "0123456789abcdef0123456789abcdef";
+        assert token.equals(Tmdb.normalizeCredential(" Bearer " + token + " "));
+        assert Tmdb.normalizeCredential(token + "\\nmore").isEmpty();
+        assert Tmdb.normalizeCredential("   ").isEmpty();
+
+        JSONArray movies = new JSONArray()
+            .put(new JSONObject().put("id", 20).put("title", "Una película").put("release_date", "1990-04-17"))
+            .put(new JSONObject().put("id", 30).put("title", "Una película").put("release_date", "2020-05-03"));
+        assert Tmdb.match(movies, "UNA PELICULA", "", 2020, false) == 30;
+        assert Tmdb.match(movies, "Una película", "", 0, false) == -1;
+        assert Tmdb.match(movies, "Una película", "", 1991, false) == 0;
+        assert Tmdb.match(movies, "Una película dos", "", 2020, false) == 0;
+
+        JSONObject show = new JSONObject().put("id", 42).put("name", "La Serie")
+            .put("original_name", "The Series").put("first_air_date", "2023-04-30")
+            .put("number_of_seasons", 2).put("number_of_episodes", 16)
+            .put("overview", "Entretenimiento televisivo.").put("vote_count", 450).put("vote_average", 7.25)
+            .put("created_by", new JSONArray().put(new JSONObject().put("name", "Ana")))
+            .put("credits", new JSONObject().put("cast", new JSONArray()
+                .put(new JSONObject().put("name", "José"))));
+        assert Tmdb.match(new JSONArray().put(show), "Serie", "The Series", 2023, true) == 42;
+        String description = Tmdb.describe(show, true);
+        assert description.contains("Temporadas: 2") && description.contains("Episodios: 16");
+        assert description.contains("Creación: Ana") && description.contains("Reparto: José");
+        assert description.contains("Entretenimiento televisivo.") && description.contains("450 votos");
+        assert !description.contains("null") && !description.contains("Duración");
+
+        Tmdb.Summary series = Tmdb.extractSummary(show, true);
+        assert series.year == 2023 && series.seasons == 2 && series.episodes == 16 && series.runtime == 0;
+        JSONObject movie = new JSONObject().put("release_date", "2018-11-08").put("runtime", 86)
+            .put("vote_count", 200).put("vote_average", 7.4).put("tagline", "Una Navidad diferente")
+            .put("genres", new JSONArray().put(new JSONObject().put("name", "Animación"))
+                .put(new JSONObject().put("name", "Comedia")));
+        Tmdb.Summary summary = Tmdb.extractSummary(movie, false);
+        assert summary.year == 2018 && summary.runtime == 86 && summary.rating == 7.4 && summary.voteCount == 200;
+        assert summary.seasons == 0 && summary.episodes == 0;
+        assert Arrays.equals(summary.genres, new String[]{"Animación", "Comedia"});
+        assert "Una Navidad diferente".equals(summary.tagline);
+    }
+
+    static void testDetailMeta() throws Exception {
+        MockCtrl ctrl = new MockCtrl();
+        final int[] prefetches = {0};
+        android.content.Context context = new android.content.Context() {
+            @Override public android.content.SharedPreferences getSharedPreferences(String name, int mode) {
+                if ("ff_tmdb".equals(name)) prefetches[0]++;
+                return super.getSharedPreferences(name, mode);
+            }
+        };
+        MockCinema v = new MockCinema(ctrl) {
+            @Override public android.content.Context getContext() { return context; }
+        };
+        Panels panels = Panels.of(v);
+        DetailMeta.State state = panels.detailMeta;
+        MockItem movie = new MockItem("movie", "Película de prueba", "meta-movie");
+        ctrl.detail = movie;
+        ctrl.meta = new JSONObject().put("rating", 8.4).put("year", "2019")
+            .put("genre", "Animación, ANIMACIÓN, Comedia extraordinariamente larga, Aventura, Familiar");
+        panels.sync(v);
+        panels.sync(v);
+        assert prefetches[0] == 1;
+        assert "2019".equals(state.primaryText) && state.plotY == DetailMeta.PLOT_Y_NORMAL;
+
+        Tmdb.Summary movieSummary = new Tmdb.Summary(7.2, 250, 2018, 86, 0, 0,
+            new String[]{"Fantasía"}, "Una Navidad diferente");
+        Tmdb.putCachedForTest(movie, "", movieSummary);
+        panels.sync(v);
+        assert prefetches[0] == 1;
+        assert "★ 8.4".equals(state.ratingText) && state.ratingColor == DetailMeta.RATING_HIGH;
+        assert "2019 · 86 min".equals(state.primaryText);
+        assert state.pillCount == 3 && "Animación".equals(state.pillTexts[0]);
+        assert state.pillTexts[1].endsWith("…") && "Aventura".equals(state.pillTexts[2]);
+        for (int i = 0; i < state.pillCount; i++) {
+            assert state.pillWidths[i] <= DetailMeta.MAX_PILL_WIDTH;
+            assert state.pillXs[i] + state.pillWidths[i] <= DetailMeta.START_X + DetailMeta.MAX_ROW_WIDTH;
+        }
+        assert DetailMeta.draw(v, movie) == DetailMeta.PLOT_Y_WITH_TAGLINE;
+        assert v.drawnTexts.containsAll(Arrays.asList("★ 8.4", "2019 · 86 min", "Una Navidad diferente"));
+
+        MockItem series = new MockItem("series", "Serie de prueba", "meta-series");
+        ctrl.detail = series;
+        ctrl.meta = new JSONObject().put("tagline", "Frase local");
+        ctrl.episodes = Arrays.<TvItem>asList(new MockItem("series", "A", "a", true, 1, 1),
+            new MockItem("series", "B", "b", true, 1, 2), null,
+            new MockItem("series", "C", "c", true, 2, 1));
+        Tmdb.Summary seriesSummary = new Tmdb.Summary(6.1, 10, 2021, 0, 5, 30,
+            new String[]{"Drama"}, "Frase de TMDB");
+        Tmdb.putCachedForTest(series, "", seriesSummary);
+        panels.sync(v);
+        assert prefetches[0] == 2;
+        assert "2021 · 2 temp. · 3 ep.".equals(state.primaryText);
+        assert state.hasRating && state.ratingColor == DetailMeta.RATING_MID;
+        assert state.pillCount == 1 && "Drama".equals(state.pillTexts[0]);
+        assert "Frase local".equals(state.tagline);
+        ctrl.episodes = Collections.emptyList();
+        panels.sync(v);
+        assert "2021 · 5 temp. · 30 ep.".equals(state.primaryText) && prefetches[0] == 2;
+
+        MockItem sparse = new MockItem("movie", "Sin metadatos", "meta-sparse");
+        sparse.year = 2001;
+        ctrl.detail = sparse;
+        ctrl.meta = null;
+        panels.sync(v);
+        assert "2001 · Película".equals(state.primaryText) && prefetches[0] == 3;
+        assert !state.hasRating && state.pillCount == 0 && state.tagline.isEmpty();
+        assert state.plotY == DetailMeta.PLOT_Y_NORMAL;
+        assert DetailMeta.ratingColorFor(7.5) == DetailMeta.RATING_HIGH;
+        assert DetailMeta.ratingColorFor(7.49) == DetailMeta.RATING_MID;
+        assert DetailMeta.ratingColorFor(6.0) == DetailMeta.RATING_MID;
+        assert DetailMeta.ratingColorFor(5.99) == DetailMeta.RATING_LOW;
+
+        ctrl.detail = null;
+        panels.sync(v);
+        ctrl.detail = series;
+        panels.sync(v);
+        assert prefetches[0] == 4;
+        Tmdb.putCachedForTest(movie, null, null);
+        Tmdb.putCachedForTest(series, null, null);
+    }
+
+    static void testTmdbSharedCredential() throws Exception {
+        MockCtrl ctrl = new MockCtrl();
+        MockCinema v = new MockCinema(ctrl);
+        android.content.SharedPreferences prefs = v.getContext().getSharedPreferences("ff_tmdb", 0);
+        String previous = "0123456789abcdef0123456789abcdef";
+        String other = "fedcba9876543210fedcba9876543210";
+        String firstKey = "read_access.profile.principal";
+        String secondKey = "read_access.profile.second";
+        assert Tmdb.credential(prefs).isEmpty();
+        assert previous.equals(Tmdb.effectiveCredential(prefs, previous));
+
+        prefs.edit().putString("read_access", previous).apply();
+        assert previous.equals(Tmdb.credential(prefs));
+        prefs.edit().remove("read_access").putString(firstKey, previous).putString(secondKey, previous).apply();
+        assert previous.equals(Tmdb.credential(prefs));
+        assert previous.equals(prefs.getString("read_access", ""));
+        assert !prefs.getAll().containsKey(firstKey) && !prefs.getAll().containsKey(secondKey);
+
+        prefs.edit().putString(firstKey, previous).putString(secondKey, other).apply();
+        assert Tmdb.credential(prefs) == null;
+        assert previous.equals(Tmdb.effectiveCredential(prefs, previous));
+        assert previous.equals(prefs.getString(firstKey, "")) && other.equals(prefs.getString(secondKey, ""));
+        ctrl.prefs = new JSONObject().put("profileId", "principal").put("profiles", new JSONArray()
+            .put(new JSONObject().put("id", "principal").put("name", "Principal"))
+            .put(new JSONObject().put("id", "second").put("name", "Invitado")));
+        Tmdb.configure(v);
+        assert "Elegir token anterior".equals(android.app.AlertDialog.lastNeutralLabel);
+        android.app.AlertDialog.lastNeutralAction.onClick(null, 0);
+        List<CharSequence> options = Arrays.asList(android.app.AlertDialog.lastItems);
+        assert options.contains("Token compartido anterior") && options.contains("Principal") && options.contains("Invitado");
+        assert !options.contains(previous) && !options.contains(other);
+        android.app.AlertDialog.lastItemAction.onClick(null, options.indexOf("Invitado"));
+        assert other.equals(Tmdb.credential(prefs));
+        assert other.equals(Tmdb.effectiveCredential(prefs, previous));
+        assert !prefs.getAll().containsKey(firstKey) && !prefs.getAll().containsKey(secondKey);
+        ctrl.prefs.put("profileId", "second");
+        assert other.equals(Tmdb.credential(prefs));
+        Tmdb.configure(v);
+        assert "Eliminar para todos".equals(android.app.AlertDialog.lastNeutralLabel);
+        android.app.AlertDialog.lastNeutralAction.onClick(null, 0);
+        assert Tmdb.credential(prefs).isEmpty();
+        assert previous.equals(Tmdb.effectiveCredential(prefs, previous));
+    }
+
     public static void main(String[] args) throws Exception {
         rd.SuiteFeeds.run();
         testTimeline();
@@ -2789,6 +3005,9 @@ public class SuiteTv {
         testPlayerControls();
         testMemoryGuard();
         testPosterLoader();
+        testTmdb();
+        testDetailMeta();
+        testTmdbSharedCredential();
         testPanels();
         testModals();
         testGuide();
@@ -2805,6 +3024,16 @@ def verify_bytecode(out_dir: Path) -> None:
         ["javap", "-c", "-p", str(out_dir / "com/xupertv/plus/tv/Panels.class")]
     ).decode("latin-1").replace("\r\n", "\n")
     cinema_code = CINEMA_SMALI.read_text(encoding="utf-8")
+    javap_detail = subprocess.check_output(
+        ["javap", "-s", "-c", "-p", str(out_dir / "com/xupertv/plus/tv/DetailMeta.class")], encoding="latin-1"
+    )
+    detail_draw = javap_detail.split("static int draw(", 1)[1].split("\n\n", 1)[0]
+    detail_draw_state = javap_detail.split("static void drawState(", 1)[1].split("\n\n", 1)[0]
+    descriptor = re.search(r"descriptor: (\S+)", detail_draw)[1]
+    assert f"Lcom/xupertv/plus/tv/DetailMeta;->draw{descriptor}" in cinema_code
+    for body in (detail_draw, detail_draw_state):
+        assert not re.search(r"^\s*\d+:\s+(?:new|newarray|anewarray|multianewarray)\b", body, re.M), body
+        assert not re.search(r"//.*(?:rebuild|resolve|prefetch|cachedSummary)", body), body
     cinema_refs = set(re.findall(r"com/xupertv/plus/tv/Cinema\.([\w$]+):([^\s]+)", javap_panels))
     assert len(cinema_refs) >= 25
     for name, desc in cinema_refs:
@@ -2986,6 +3215,20 @@ def verify_packaging() -> None:
     for res_name, asset_file in pkg.PRUEBAS_ASSETS.items():
         assert asset_file.is_file(), f"Falta asset de pruebas para {res_name}: {asset_file}"
         assert asset_file.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"), f"Asset no es PNG válido: {asset_file}"
+    assert (ROOT / pkg.TMDB_LOGO).read_bytes().startswith(b"\x89PNG\r\n\x1a\n"), "Falta un logotipo TMDB válido"
+    fake_token = "f" * 32
+    assert pkg.read_tmdb_credential({"TMDB_READ_ACCESS_TOKEN": "Bearer " + fake_token}) == fake_token.encode("ascii")
+    with tempfile.TemporaryDirectory() as folder:
+        token_file = Path(folder) / "credential.txt"
+        token_file.write_text(fake_token + "\n", encoding="utf-8")
+        assert pkg.read_tmdb_credential({"TMDB_TOKEN_FILE": str(token_file)}) == fake_token.encode("ascii")
+        token_file.write_text("invalid credential", encoding="utf-8")
+        try:
+            pkg.read_tmdb_credential({"TMDB_TOKEN_FILE": str(token_file)})
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("La compilación aceptó una credencial de TMDB inválida.")
 
     failed_flavor = False
     try:
@@ -3085,7 +3328,7 @@ def main() -> None:
         verify_bytecode(out_real)
 
         # 2. Compilar y ejecutar la suite de comportamiento con stubs no nativos
-        for name in ("Panels.java", "Modals.java", "SearchHistory.java", "Backup.java", "Timeline.java", "FastTV.java", "PlayerFix.java", "PlayerControls.java", "MemoryGuard.java", "PosterLoader.java", "Guide.java", "FilmStrip.java", "FFmpegSession.java", "FFmpegKitConfig.java", "FFmpegKit.java", "MediaPlayer.java", "Media.java", "LibVLC.java"):
+        for name in ("Panels.java", "Modals.java", "Tmdb.java", "DetailMeta.java", "SearchHistory.java", "Backup.java", "Timeline.java", "FastTV.java", "PlayerFix.java", "PlayerControls.java", "MemoryGuard.java", "PosterLoader.java", "Guide.java", "FilmStrip.java", "FFmpegSession.java", "FFmpegKitConfig.java", "FFmpegKit.java", "MediaPlayer.java", "Media.java", "LibVLC.java"):
             shutil.copy(SRC / name, test_src / name)
         shutil.copy(SRC / "Feeds.java", test_src / "Feeds.java")
 

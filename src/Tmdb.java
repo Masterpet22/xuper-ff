@@ -1,0 +1,676 @@
+package com.xupertv.plus.tv;
+
+import android.app.AlertDialog;
+import android.content.Context;
+import android.content.DialogInterface;
+import android.content.SharedPreferences;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.RectF;
+import android.text.InputType;
+import android.view.View;
+import android.widget.EditText;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.net.URLEncoder;
+import java.text.Normalizer;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.ThreadFactory;
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+final class Tmdb {
+    static final String INFO = "Información TMDB";
+    static final String CREDIT = "This product uses the TMDB API but is not endorsed or certified by TMDB.";
+    private static final String PREFS = "ff_tmdb";
+    private static final String CREDENTIAL = "read_access";
+    private static final String BUNDLED_CREDENTIAL_ASSET = "tmdb-read-access.token";
+    private static final String PROFILE_CREDENTIAL_PREFIX = "read_access.profile.";
+    private static final String LANGUAGE = "es-MX";
+    private static final int MAX_RESPONSE = 256 * 1024;
+    private static final long CACHE_AGE = 24L * 60 * 60 * 1000;
+    private static final long MISS_AGE = 10L * 60 * 1000;
+    private static final String[] NO_GENRES = new String[0];
+    private static final ExecutorService WORKER = Executors.newSingleThreadExecutor(new ThreadFactory() {
+        @Override public Thread newThread(Runnable task) {
+            Thread thread = new Thread(task, "FF-TMDB");
+            thread.setDaemon(true);
+            return thread;
+        }
+    });
+    private static final Map<String, CachedInfo> CACHE = new LinkedHashMap<String, CachedInfo>(16, 0.75f, true) {
+        @Override protected boolean removeEldestEntry(Map.Entry<String, CachedInfo> eldest) {
+            return size() > 24;
+        }
+    };
+    private static final Map<String, Long> MISS_CACHE = new LinkedHashMap<String, Long>(16, 0.75f, true) {
+        @Override protected boolean removeEldestEntry(Map.Entry<String, Long> eldest) {
+            return size() > 48;
+        }
+    };
+    private static final Set<String> IN_FLIGHT = new HashSet<>();
+    private static final RectF LOGO_BOUNDS = new RectF();
+    private static volatile Bitmap logo;
+    private static volatile String bundledCredential;
+    private static boolean logoLoaded;
+
+    private Tmdb() {}
+
+    static final class Summary {
+        final double rating;
+        final int voteCount;
+        final int year;
+        final int runtime;
+        final int seasons;
+        final int episodes;
+        final String[] genres;
+        final String tagline;
+
+        Summary(double rating, int voteCount, int year, int runtime, int seasons, int episodes, String[] genres, String tagline) {
+            this.rating = rating;
+            this.voteCount = voteCount;
+            this.year = year;
+            this.runtime = runtime;
+            this.seasons = seasons;
+            this.episodes = episodes;
+            this.genres = genres == null ? NO_GENRES : genres;
+            this.tagline = tagline == null ? "" : tagline;
+        }
+    }
+
+    private static final class CachedInfo {
+        final String text;
+        final Summary summary;
+        final long added = System.currentTimeMillis();
+
+        CachedInfo(String text, Summary summary) {
+            this.text = text;
+            this.summary = summary;
+        }
+    }
+
+    private static final class Lookup {
+        final String message;
+        final Summary summary;
+        final boolean found;
+
+        Lookup(String message, Summary summary, boolean found) {
+            this.message = message;
+            this.summary = summary;
+            this.found = found;
+        }
+    }
+
+    static boolean supports(TvItem item) {
+        return item != null && ("movie".equals(item.getKind()) || "series".equals(item.getKind()));
+    }
+
+    static String credential(SharedPreferences prefs) {
+        synchronized (CACHE) {
+            String selected = normalizeCredential(prefs.getString(CREDENTIAL, ""));
+            boolean migrate = false;
+            for (Map.Entry<String, ?> entry : prefs.getAll().entrySet()) {
+                if (!entry.getKey().startsWith(PROFILE_CREDENTIAL_PREFIX)) continue;
+                migrate = true;
+                String previous = storedCredential(entry.getValue());
+                if (previous.isEmpty()) continue;
+                // Keep distinct credentials until the user selects which one to share.
+                if (!selected.isEmpty() && !selected.equals(previous)) return null;
+                selected = previous;
+            }
+            if (migrate) updateCredential(prefs, selected);
+            return selected;
+        }
+    }
+
+    static String effectiveCredential(SharedPreferences prefs, String bundled) {
+        String override = credential(prefs);
+        return override == null || override.isEmpty() ? bundled : override;
+    }
+
+    private static String bundledCredential(Context context) {
+        String value = bundledCredential;
+        if (value == null) {
+            synchronized (Tmdb.class) {
+                if (bundledCredential == null) {
+                    try (InputStream input = context.getAssets().open(BUNDLED_CREDENTIAL_ASSET);
+                         ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+                        byte[] bytes = new byte[512];
+                        int count;
+                        while ((count = input.read(bytes)) != -1) {
+                            if (output.size() + count > 2048) throw new IOException();
+                            output.write(bytes, 0, count);
+                        }
+                        bundledCredential = normalizeCredential(output.toString("US-ASCII"));
+                    } catch (IOException ignored) {
+                        bundledCredential = "";
+                    }
+                }
+                value = bundledCredential;
+            }
+        }
+        return value;
+    }
+
+    static void updateCredential(SharedPreferences prefs, String value) {
+        synchronized (CACHE) {
+            SharedPreferences.Editor editor = prefs.edit();
+            if (value.isEmpty()) editor.remove(CREDENTIAL);
+            else editor.putString(CREDENTIAL, value);
+            for (String key : prefs.getAll().keySet()) {
+                if (key.startsWith(PROFILE_CREDENTIAL_PREFIX)) editor.remove(key);
+            }
+            editor.apply();
+            CACHE.clear();
+            MISS_CACHE.clear();
+            IN_FLIGHT.clear();
+        }
+    }
+
+    static String cacheKey(TvItem item) {
+        if (!supports(item)) return "";
+        String title = clean(item.getName());
+        String original = clean(item.getOriginalName());
+        int year = item.getYear();
+        boolean series = "series".equals(item.getKind());
+        return (series ? "tv:" : "movie:") + year + ":" + normalize(title) + ":" + normalize(original);
+    }
+
+    static Summary cachedSummary(String key) {
+        if (key.isEmpty()) return null;
+        synchronized (CACHE) {
+            CachedInfo saved = CACHE.get(key);
+            if (saved != null && System.currentTimeMillis() - saved.added < CACHE_AGE) {
+                return saved.summary;
+            }
+        }
+        return null;
+    }
+
+    static void putCachedForTest(TvItem item, String text, Summary summary) {
+        String key = cacheKey(item);
+        if (key.isEmpty()) return;
+        synchronized (CACHE) {
+            if (summary == null && text == null) CACHE.remove(key);
+            else CACHE.put(key, new CachedInfo(text == null ? "" : text, summary));
+            MISS_CACHE.remove(key);
+        }
+    }
+
+    static void prefetch(final Cinema view, TvItem item, final String key) {
+        if (view == null || key.isEmpty()) return;
+        Context context = view.getContext();
+        if (context == null) return;
+        final SharedPreferences prefs = context.getSharedPreferences(PREFS, 0);
+        final String bundled = bundledCredential(context);
+        final String token = effectiveCredential(prefs, bundled);
+        if (token.isEmpty()) return;
+
+        final String title = clean(item.getName());
+        final String original = clean(item.getOriginalName());
+        final int year = item.getYear();
+        final boolean series = "series".equals(item.getKind());
+        long now = System.currentTimeMillis();
+        synchronized (CACHE) {
+            CachedInfo saved = CACHE.get(key);
+            if (saved != null && now - saved.added < CACHE_AGE) return;
+            Long missedAt = MISS_CACHE.get(key);
+            if (missedAt != null && now - missedAt.longValue() < MISS_AGE) return;
+            if (!IN_FLIGHT.add(key)) return;
+        }
+        WORKER.execute(new Runnable() {
+            @Override public void run() {
+                Lookup result = null;
+                try {
+                    result = loadInfo(token, bundled, title, original, year, series);
+                } finally {
+                    boolean updated = false;
+                    synchronized (CACHE) {
+                        IN_FLIGHT.remove(key);
+                        if (token.equals(effectiveCredential(prefs, bundled))) {
+                            if (result != null && result.found) {
+                                CACHE.put(key, new CachedInfo(result.message, result.summary));
+                                MISS_CACHE.remove(key);
+                                updated = true;
+                            } else {
+                                MISS_CACHE.put(key, Long.valueOf(System.currentTimeMillis()));
+                            }
+                        }
+                    }
+                    if (updated) {
+                        ((View) view).postInvalidateOnAnimation();
+                    }
+                }
+            }
+        });
+    }
+
+    private static String storedCredential(Object value) {
+        return value instanceof String ? normalizeCredential((String) value) : "";
+    }
+
+    private static void notice(Cinema view, String message) {
+        if (view.c != null) view.c.setNotice(message);
+    }
+
+    private static void choosePrevious(final Cinema view, final SharedPreferences prefs) {
+        NativeTvController controller = view.c;
+        JSONObject settings = controller == null ? null : controller.getPrefs();
+        JSONObject account = controller == null ? null : controller.getAccount();
+        JSONArray profiles = settings == null ? null : settings.optJSONArray("profiles");
+        if ((profiles == null || profiles.length() == 0) && account != null) profiles = account.optJSONArray("profiles");
+
+        final List<String> keys = new ArrayList<>();
+        List<String> labels = new ArrayList<>();
+        if (!storedCredential(prefs.getString(CREDENTIAL, "")).isEmpty()) {
+            keys.add(CREDENTIAL);
+            labels.add("Token compartido anterior");
+        }
+        int unnamed = 0;
+        for (Map.Entry<String, ?> entry : prefs.getAll().entrySet()) {
+            String key = entry.getKey();
+            if (!key.startsWith(PROFILE_CREDENTIAL_PREFIX) || storedCredential(entry.getValue()).isEmpty()) continue;
+            keys.add(key);
+            String id = key.substring(PROFILE_CREDENTIAL_PREFIX.length());
+            String name = profileName(profiles, id);
+            labels.add(name.isEmpty() ? "Perfil anterior " + (++unnamed) : name);
+        }
+        if (keys.isEmpty()) {
+            notice(view, "Abre Ajustes → TMDB para revisar la credencial compartida.");
+            return;
+        }
+        new AlertDialog.Builder(view.getContext())
+            .setTitle("Elegir token para todos los perfiles")
+            .setItems(labels.toArray(new String[0]), new DialogInterface.OnClickListener() {
+                @Override public void onClick(DialogInterface dialog, int index) {
+                    String value = normalizeCredential(prefs.getString(keys.get(index), ""));
+                    if (value.isEmpty()) return;
+                    updateCredential(prefs, value);
+                    notice(view, "Credencial de TMDB guardada para todos los perfiles.");
+                }
+            })
+            .setNegativeButton("Cancelar", null)
+            .create().show();
+    }
+
+    private static String profileName(JSONArray profiles, String id) {
+        if (profiles == null) return "";
+        for (int i = 0; i < profiles.length(); i++) {
+            JSONObject profile = profiles.optJSONObject(i);
+            if (id.equals(text(profile, "id"))) return text(profile, "name");
+        }
+        return "";
+    }
+
+    static void configure(final Cinema view) {
+        final Context context = view.getContext();
+        if (context == null) return;
+        final SharedPreferences prefs = context.getSharedPreferences(PREFS, 0);
+        final boolean hasBundle = !bundledCredential(context).isEmpty();
+        final EditText input = new EditText(context);
+        input.setSingleLine(true);
+        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        input.setHint("Clave API o token de lectura");
+        String current = credential(prefs);
+        boolean canChoose = current == null;
+        boolean configured = !canChoose && !current.isEmpty();
+        String message;
+        if (configured) message = "Todos los perfiles usan la credencial guardada. Introduce otra para reemplazarla.";
+        else if (hasBundle) message = "Todos los perfiles pueden usar la credencial incluida. Puedes guardar una propia si lo prefieres.";
+        else message = "Introduce la clave API v3 o el token de lectura que usarán todos los perfiles.";
+        if (canChoose) message += "\n\nPuedes elegir una credencial anterior o guardar una nueva. La credencial elegida sustituirá las anteriores.";
+        AlertDialog.Builder builder = new AlertDialog.Builder(context)
+            .setTitle("Configurar TMDB")
+            .setMessage(message)
+            .setView(input)
+            .setPositiveButton("Guardar para todos", new DialogInterface.OnClickListener() {
+                @Override public void onClick(DialogInterface dialog, int action) {
+                    String value = normalizeCredential(input.getText().toString());
+                    if (value.isEmpty()) {
+                        notice(view, "Introduce una clave o un token de TMDB válido.");
+                        return;
+                    }
+                    updateCredential(prefs, value);
+                    notice(view, "Credencial de TMDB guardada para todos los perfiles.");
+                }
+            })
+            .setNegativeButton("Cancelar", null);
+        if (configured) {
+            builder.setNeutralButton(hasBundle ? "Usar credencial incluida" : "Eliminar para todos", new DialogInterface.OnClickListener() {
+                @Override public void onClick(DialogInterface dialog, int action) {
+                    updateCredential(prefs, "");
+                    notice(view, hasBundle ? "TMDB usará la credencial incluida en la app." : "Credencial compartida de TMDB eliminada.");
+                }
+            });
+        } else if (canChoose) {
+            builder.setNeutralButton("Elegir token anterior", new DialogInterface.OnClickListener() {
+                @Override public void onClick(DialogInterface dialog, int action) {
+                    choosePrevious(view, prefs);
+                }
+            });
+        }
+        builder.create().show();
+    }
+
+    static String normalizeCredential(String raw) {
+        String value = raw.trim();
+        if (value.regionMatches(true, 0, "Bearer ", 0, 7)) value = value.substring(7).trim();
+        return value.matches("[A-Za-z0-9._~-]{32,2048}") ? value : "";
+    }
+
+    static void show(final Cinema view, TvItem item) {
+        Context context = view.getContext();
+        if (context == null || !supports(item)) return;
+        final SharedPreferences prefs = context.getSharedPreferences(PREFS, 0);
+        final String bundled = bundledCredential(context);
+        String token = effectiveCredential(prefs, bundled);
+        if (token.isEmpty()) {
+            configure(view);
+            return;
+        }
+
+        String title = clean(item.getName());
+        String original = clean(item.getOriginalName());
+        int year = item.getYear();
+        boolean series = "series".equals(item.getKind());
+        String key = (series ? "tv:" : "movie:") + year + ":" + normalize(title) + ":" + normalize(original);
+        CachedInfo saved;
+        synchronized (CACHE) {
+            saved = CACHE.get(key);
+        }
+        if (saved != null && System.currentTimeMillis() - saved.added < CACHE_AGE) {
+            showDialog(context, title, saved.text).show();
+            return;
+        }
+
+        final AlertDialog dialog = showDialog(context, title, "Consultando TMDB…");
+        dialog.show();
+        final Future<?> load = WORKER.submit(new Runnable() {
+            @Override public void run() {
+                final Lookup result = loadInfo(token, bundled, title, original, year, series);
+                ((View) view).post(new Runnable() {
+                    @Override public void run() {
+                        if (!dialog.isShowing()) return;
+                        if (!token.equals(effectiveCredential(prefs, bundled))) {
+                            dialog.dismiss();
+                            return;
+                        }
+                        if (result.found) {
+                            synchronized (CACHE) {
+                                CACHE.put(key, new CachedInfo(result.message, result.summary));
+                                MISS_CACHE.remove(key);
+                            }
+                            ((View) view).postInvalidateOnAnimation();
+                        }
+                        dialog.setMessage(result.message);
+                    }
+                });
+            }
+        });
+        dialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
+            @Override public void onDismiss(DialogInterface ignored) {
+                load.cancel(true);
+            }
+        });
+    }
+
+    private static Lookup loadInfo(String token, String bundled, String title, String original, int year, boolean series) {
+        try {
+            JSONObject details = fetchDetails(token, title, original, year, series);
+            if (details == null) {
+                return new Lookup("TMDB no devolvió una coincidencia inequívoca para este título.", null, false);
+            }
+            return new Lookup(describe(details, series), extractSummary(details, series), true);
+        } catch (ApiError error) {
+            if (error.status == 401 && !bundled.isEmpty() && !bundled.equals(token)) {
+                return loadInfo(bundled, "", title, original, year, series);
+            }
+            return new Lookup(error.getMessage(), null, false);
+        } catch (IOException error) {
+            return new Lookup("No se pudo conectar con TMDB. Inténtalo de nuevo.", null, false);
+        } catch (Exception error) {
+            return new Lookup("No se pudo leer la información de TMDB.", null, false);
+        }
+    }
+
+    private static AlertDialog showDialog(Context context, String title, String message) {
+        return new AlertDialog.Builder(context)
+            .setTitle(title.isEmpty() ? INFO : title)
+            .setMessage(message)
+            .setPositiveButton("Cerrar", null)
+            .create();
+    }
+
+    private static JSONObject fetchDetails(String token, String title, String original, int year, boolean series) throws Exception {
+        String type = series ? "tv" : "movie";
+        String query = title.isEmpty() ? original : title;
+        if (query.isEmpty()) return null;
+        int id = lookup(token, query, title, original, year, type, series);
+        if (id <= 0 && !original.isEmpty() && !normalize(query).equals(normalize(original))) {
+            id = lookup(token, original, title, original, year, type, series);
+        }
+        if (id <= 0) return null;
+
+        return get(token, type + "/" + id + "?language=" + LANGUAGE + "&append_to_response=credits");
+    }
+
+    static Summary extractSummary(JSONObject details, boolean series) {
+        if (details == null) return null;
+        int votes = details.optInt("vote_count");
+        double rating = votes > 0 ? details.optDouble("vote_average", 0.0) : 0.0;
+        int year = parseYear(text(details, series ? "first_air_date" : "release_date"));
+        int runtime = series ? 0 : Math.max(0, details.optInt("runtime"));
+        int seasons = series ? Math.max(0, details.optInt("number_of_seasons")) : 0;
+        int episodes = series ? Math.max(0, details.optInt("number_of_episodes")) : 0;
+        String[] genres = extractGenres(details.optJSONArray("genres"), 5);
+        String tagline = text(details, "tagline");
+        return new Summary(rating, votes, year, runtime, seasons, episodes, genres, tagline);
+    }
+
+    private static String[] extractGenres(JSONArray items, int limit) {
+        if (items == null || items.length() == 0) return NO_GENRES;
+        List<String> out = new ArrayList<>();
+        for (int i = 0; i < items.length() && out.size() < limit; i++) {
+            JSONObject item = items.optJSONObject(i);
+            String name = text(item, "name");
+            if (!name.isEmpty()) out.add(name);
+        }
+        return out.isEmpty() ? NO_GENRES : out.toArray(new String[0]);
+    }
+
+    static int parseYear(String date) {
+        if (date == null || date.length() < 4) return 0;
+        int val = 0;
+        for (int i = 0; i < 4; i++) {
+            char ch = date.charAt(i);
+            if (ch < '0' || ch > '9') return 0;
+            val = val * 10 + (ch - '0');
+        }
+        return (val >= 1900 && val <= 2100) ? val : 0;
+    }
+
+    private static int lookup(String token, String query, String title, String original, int year,
+                              String type, boolean series) throws Exception {
+        String yearParam = year > 0 ? (series ? "&first_air_date_year=" : "&year=") + year : "";
+        JSONObject response = get(token, "search/" + type + "?language=" + LANGUAGE + "&include_adult=false"
+            + yearParam + "&query=" + URLEncoder.encode(query, "UTF-8"));
+        if (year <= 0 && response.optInt("total_pages", 1) > 1) return -1;
+        return match(response.optJSONArray("results"), title, original, year, series);
+    }
+
+    static int match(JSONArray candidates, String title, String original, int year, boolean series) {
+        if (candidates == null) return 0;
+        String local = normalize(title);
+        String originalName = normalize(original);
+        int bestId = 0;
+        int bestScore = 0;
+        boolean tie = false;
+        for (int i = 0; i < candidates.length(); i++) {
+            JSONObject candidate = candidates.optJSONObject(i);
+            if (candidate == null) continue;
+            int id = candidate.optInt("id");
+            if (id <= 0) continue;
+            String date = text(candidate, series ? "first_air_date" : "release_date");
+            if (year > 0 && !date.startsWith(year + "-")) continue;
+            String name = normalize(text(candidate, series ? "name" : "title"));
+            String nameOriginal = normalize(text(candidate, series ? "original_name" : "original_title"));
+            boolean originalMatch = !originalName.isEmpty() && originalName.equals(nameOriginal);
+            boolean titleMatch = !local.isEmpty() && (local.equals(name) || local.equals(nameOriginal));
+            int score = (originalMatch ? 2 : 0) + (titleMatch ? 1 : 0);
+            if (score > bestScore) {
+                bestScore = score;
+                bestId = id;
+                tie = false;
+            } else if (score > 0 && score == bestScore && bestId != id) {
+                tie = true;
+            }
+        }
+        return tie ? -1 : bestId;
+    }
+
+    private static JSONObject get(String token, String path) throws Exception {
+        if (Thread.currentThread().isInterrupted()) throw new IOException();
+        boolean apiKey = token.matches("[a-fA-F0-9]{32}");
+        String suffix = apiKey ? "&api_key=" + token : "";
+        HttpURLConnection connection = (HttpURLConnection) new URL("https://api.themoviedb.org/3/" + path + suffix).openConnection();
+        try {
+            connection.setInstanceFollowRedirects(false);
+            connection.setConnectTimeout(5000);
+            connection.setReadTimeout(6000);
+            connection.setRequestProperty("Accept", "application/json");
+            if (!apiKey) connection.setRequestProperty("Authorization", "Bearer " + token);
+            int status = connection.getResponseCode();
+            if (status == 401 || status == 403) throw new ApiError(status, "TMDB rechazó la credencial. Revísala en Ajustes → TMDB.");
+            if (status == 429) throw new ApiError(status, "TMDB limitó las consultas. Inténtalo más tarde.");
+            if (status != 200) throw new IOException();
+            try (InputStream input = connection.getInputStream();
+                 ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+                byte[] buffer = new byte[4096];
+                int size;
+                while ((size = input.read(buffer)) != -1) {
+                    if (output.size() + size > MAX_RESPONSE || Thread.currentThread().isInterrupted()) throw new IOException();
+                    output.write(buffer, 0, size);
+                }
+                return new JSONObject(output.toString("UTF-8"));
+            }
+        } finally {
+            connection.disconnect();
+        }
+    }
+
+    static String describe(JSONObject details, boolean series) {
+        StringBuilder info = new StringBuilder();
+        String title = text(details, series ? "name" : "title");
+        String original = text(details, series ? "original_name" : "original_title");
+        if (!title.isEmpty()) info.append(title).append("\n");
+        if (!original.equals(title)) line(info, "Título original", original);
+        line(info, series ? "Primera emisión" : "Estreno", text(details, series ? "first_air_date" : "release_date"));
+        line(info, "Géneros", names(details.optJSONArray("genres"), "name", null, 15));
+        int votes = details.optInt("vote_count");
+        if (votes > 0) {
+            line(info, "Valoración TMDB", String.format(new Locale("es", "DO"), "%.1f/10 · %,d votos",
+                details.optDouble("vote_average", 0), votes));
+        }
+        String overview = text(details, "overview");
+        if (!overview.isEmpty()) info.append("\n").append(overview).append("\n\n");
+
+        JSONObject credits = details.optJSONObject("credits");
+        if (series) {
+            count(info, "Temporadas", details.optInt("number_of_seasons"), "");
+            count(info, "Episodios", details.optInt("number_of_episodes"), "");
+            line(info, "Creación", names(details.optJSONArray("created_by"), "name", null, 10));
+            line(info, "Canales", names(details.optJSONArray("networks"), "name", null, 10));
+            line(info, "Última emisión", text(details, "last_air_date"));
+            JSONObject next = details.optJSONObject("next_episode_to_air");
+            line(info, "Próximo episodio", text(next, "air_date"));
+        } else {
+            count(info, "Duración", details.optInt("runtime"), " min");
+            if (credits != null) line(info, "Dirección", names(credits.optJSONArray("crew"), "name", "Director", 10));
+            line(info, "Colección", text(details.optJSONObject("belongs_to_collection"), "name"));
+        }
+        if (credits != null) line(info, "Reparto", names(credits.optJSONArray("cast"), "name", null, 10));
+        line(info, "Países", names(details.optJSONArray("production_countries"), "name", null, 10));
+        line(info, "Idiomas", names(details.optJSONArray("spoken_languages"), "name", null, 10));
+        line(info, "Producción", names(details.optJSONArray("production_companies"), "name", null, 10));
+        return info.append("\nFuente: The Movie Database (TMDB)").toString();
+    }
+
+    private static String names(JSONArray items, String field, String job, int limit) {
+        if (items == null) return "";
+        StringBuilder list = new StringBuilder();
+        for (int i = 0, count = 0; i < items.length() && count < limit; i++) {
+            JSONObject item = items.optJSONObject(i);
+            if (job != null && !job.equals(text(item, "job"))) continue;
+            String name = text(item, field);
+            if (name.isEmpty() && job == null) name = text(item, "english_name");
+            if (name.isEmpty()) continue;
+            if (count++ > 0) list.append(", ");
+            list.append(name);
+        }
+        return list.toString();
+    }
+
+    private static void count(StringBuilder info, String label, int value, String suffix) {
+        if (value > 0) line(info, label, value + suffix);
+    }
+
+    private static void line(StringBuilder info, String label, String value) {
+        if (!value.isEmpty()) info.append(label).append(": ").append(value).append("\n");
+    }
+
+    private static String text(JSONObject item, String field) {
+        return item == null ? "" : clean(item.optString(field, ""));
+    }
+
+    private static String clean(String value) {
+        return value == null || "null".equals(value) ? "" : value.trim();
+    }
+
+    private static String normalize(String title) {
+        return Normalizer.normalize(clean(title), Normalizer.Form.NFD).toLowerCase(Locale.ROOT)
+            .replaceAll("\\p{M}+", "").replaceAll("[^\\p{L}\\p{N}]+", " ").trim();
+    }
+
+    static void loadCreditLogo(final Cinema view) {
+        if (logoLoaded || view.getContext() == null) return;
+        logoLoaded = true;
+        final Context context = view.getContext().getApplicationContext();
+        WORKER.execute(new Runnable() {
+            @Override public void run() {
+                try (InputStream input = context.getAssets().open("tmdb-logo.png")) {
+                    logo = BitmapFactory.decodeStream(input);
+                    ((View) view).postInvalidateOnAnimation();
+                } catch (IOException ignored) {
+                }
+            }
+        });
+    }
+
+    static void drawCreditLogo(Cinema view, int top) {
+        Bitmap bitmap = logo;
+        if (bitmap == null) return;
+        LOGO_BOUNDS.set(1004, top + 12, 1070, top + 59);
+        view.g.drawBitmap(bitmap, null, LOGO_BOUNDS, null);
+    }
+
+    private static final class ApiError extends IOException {
+        final int status;
+
+        ApiError(int status, String message) {
+            super(message);
+            this.status = status;
+        }
+    }
+}

@@ -1,10 +1,13 @@
 """Conserva recursos y bibliotecas de la base verificada y aplica metadatos de canal."""
 import os
 from pathlib import Path
+import re
 import struct
 from zipfile import ZipFile, ZIP_DEFLATED
 
 ROOT = Path(__file__).resolve().parent
+TMDB_LOGO = "assets/tmdb-logo.png"
+TMDB_CREDENTIAL = "assets/tmdb-read-access.token"
 BASE_PACKAGE = "com.xupertv.ffrd.tv"
 BASE_VERSION_NAME = "2.1.0"
 BASE_VERSION_CODE = 18
@@ -59,6 +62,28 @@ def resolve_label(flavor: str, env=None) -> str:
     return env.get("APP_LABEL", "").strip() or default_label
 
 
+def read_tmdb_credential(env=None) -> bytes:
+    env = os.environ if env is None else env
+    token = env.get("TMDB_READ_ACCESS_TOKEN", "").strip()
+    if not token:
+        explicit_path = env.get("TMDB_TOKEN_FILE", "").strip()
+        path = Path(explicit_path).expanduser() if explicit_path else (
+            Path.home() / ".keys" / "xuper-ff" / "tmdb-read-access.token"
+        )
+        if not explicit_path and not path.exists():
+            return b""
+        try:
+            with path.open("r", encoding="utf-8-sig") as credential_file:
+                token = credential_file.read(4097).strip()
+        except (OSError, UnicodeError):
+            raise ValueError("No se pudo leer el archivo de credencial de TMDB.") from None
+    if token.lower().startswith("bearer "):
+        token = token[7:].strip()
+    if not re.fullmatch(r"[A-Za-z0-9._~-]{32,2048}", token):
+        raise ValueError("La credencial de TMDB no tiene un formato válido.")
+    return token.encode("ascii")
+
+
 def patch_manifest(data: bytes, package_name: str, version_name: str, version_code: int, app_label: str = BASE_LABEL) -> bytes:
     assert len(package_name) == len(BASE_PACKAGE) and package_name.isascii(), (
         f"packageName debe medir exactamente {len(BASE_PACKAGE)} caracteres ASCII: {package_name!r}"
@@ -94,9 +119,12 @@ def patch_pruebas_icon_vector(data: bytes) -> bytes:
 def main():
     flavor, package_name, version_name, version_code = resolve_config()
     app_label = resolve_label(flavor)
+    tmdb_credential = read_tmdb_credential()
     with ZipFile("build/base.apk") as orig, ZipFile("build/assembled.apk") as src, ZipFile("build/unsigned.apk", "w") as out:
         for item in orig.infolist():
             path = item.filename
+            if path in {TMDB_LOGO, TMDB_CREDENTIAL}:
+                continue
             if path.startswith("META-INF/") and path.upper().endswith((".SF", ".RSA", ".DSA", ".EC", ".MF")):
                 continue
             if flavor == "pruebas" and path in PRUEBAS_ASSETS:
@@ -109,6 +137,9 @@ def main():
                 data = patch_pruebas_icon_vector(data)
             out.writestr(item, data)
         out.write("build/dex/classes.dex", "classes5.dex", compress_type=ZIP_DEFLATED)
+        out.write(ROOT / TMDB_LOGO, TMDB_LOGO, compress_type=ZIP_DEFLATED)
+        if tmdb_credential:
+            out.writestr(TMDB_CREDENTIAL, tmdb_credential, compress_type=ZIP_DEFLATED)
     print(f"Empaquetado [{flavor}]: {package_name} ({app_label}) v{version_name} (code {version_code})")
 
 

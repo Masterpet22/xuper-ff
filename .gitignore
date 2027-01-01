@@ -4,6 +4,7 @@ build/
 *.jks
 *.keystore
 *.pem
+tmdb-read-access.token
 .env
 local.properties
 __pycache__/

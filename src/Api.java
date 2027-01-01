@@ -7,6 +7,7 @@ import org.json.*;
 // Interfaces de compilación. El APK aporta las implementaciones reales.
 class Cinema extends View {
  Cinema(){super(null);}
+ static final Typeface bold=Typeface.DEFAULT_BOLD;
  NativeTvController c;Canvas g;View base;String page,query; boolean classic,paused,rail,light,quick,typing;int group,filter,r,menu,key,x;
  android.util.LruCache cache;
  Guide guide;
@@ -27,7 +28,7 @@ class TvItem {
  public TvItem(String a,String b,String c,String d,String e,String f,String g,boolean h,int i,int j,double k,double l,long m,boolean n,int o,double p,String q,String r,String s,String t,String u,String v,String w,String x,String y,String z){}
  native String getKind();native String getName();native String getKey();native String getPoster();
  native String getId();native String getSeriesId();native boolean getEpisode();native int getSeason();native int getNumber();
- native String getCategory();native String getQuality();native String getOriginalName();
+ native String getCategory();native String getQuality();native String getOriginalName();native int getYear();native double getDuration();
 }
 class NativeTvController {
  native void back();

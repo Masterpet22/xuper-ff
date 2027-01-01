@@ -1973,25 +1973,9 @@
 
     .line 561
     :cond_a
-    invoke-virtual {p0, v8}, Lcom/xupertv/plus/tv/Cinema;->info(Lcom/xupertv/plus/tv/TvItem;)Ljava/lang/String;
+    invoke-static {p0, v8}, Lcom/xupertv/plus/tv/DetailMeta;->draw(Lcom/xupertv/plus/tv/Cinema;Lcom/xupertv/plus/tv/TvItem;)I
 
-    move-result-object v1
-
-    const/high16 v6, 0x441b0000    # 620.0f
-
-    const/4 v7, 0x1
-
-    const/high16 v2, 0x42580000    # 54.0f
-
-    const/high16 v3, 0x433d0000    # 189.0f
-
-    const/high16 v4, 0x41a00000    # 20.0f
-
-    const v5, -0x50506
-
-    move-object v0, p0
-
-    invoke-virtual/range {v0 .. v7}, Lcom/xupertv/plus/tv/Cinema;->text(Ljava/lang/String;FFFIFZ)V
+    move-result v6
 
     iget-object v1, p0, Lcom/xupertv/plus/tv/Cinema;->c:Lcom/xupertv/plus/tv/NativeTvController;
 
@@ -2015,13 +1999,11 @@
 
     move-result-object v1
 
-    const/16 v2, 0xe4
-
     const/16 v3, 0x36
 
     const/16 v9, 0x235
 
-    invoke-virtual {p0, v1, v3, v2, v9}, Lcom/xupertv/plus/tv/Cinema;->plot(Ljava/lang/String;III)V
+    invoke-virtual {p0, v1, v3, v6, v9}, Lcom/xupertv/plus/tv/Cinema;->plot(Ljava/lang/String;III)V
 
     .line 562
     invoke-virtual {p0}, Lcom/xupertv/plus/tv/Cinema;->resume()Lcom/xupertv/plus/tv/TvItem;

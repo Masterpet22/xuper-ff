@@ -158,6 +158,8 @@ jobs:
 
       - name: Build and test official APK
         shell: bash
+        env:
+          TMDB_READ_ACCESS_TOKEN: ${{ secrets.TMDB_READ_ACCESS_TOKEN }}
         run: bash build.sh
 
       - name: Verify APK and publish release
