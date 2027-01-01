@@ -11,6 +11,7 @@ Aprovechar al máximo los metadatos de TMDB que la aplicación **ya descarga en 
 - [x] **3. Sinopsis completa + panel *"Información y reparto"* en Cinema** — **Completada** (`2.4p3`, `versionCode 40`)
 - [x] **4. Mejor contraste del *backdrop* y progreso en *Continuar viendo*** — **Completada** (`2.4p4`, `versionCode 41`)
 - [x] **5. Detalle enriquecido del episodio enfocado en *Temporadas y episodios*** — **Completada** (`2.4p5`, `versionCode 42`)
+- [x] **6. Sinopsis, título limpio, duración y miniaturas de episodios desde TMDB** — **Completada** (`2.4p6`, `versionCode 43`)
 
 ---
 
@@ -61,3 +62,13 @@ Aprovechar al máximo los metadatos de TMDB que la aplicación **ya descarga en 
 **Estado:** Completada en `2.4p5` (`versionCode 42`) y validada en Fire TV físico ([ver cierre en `plan_de_desarrollo.md`](plan_de_desarrollo.md)).
 
 - [x] Mostrar al navegar la lista de episodios de una serie el título completo, temporada/episodio, duración y progreso visto del capítulo enfocado sin recortes.
+
+---
+
+## 6. Sinopsis, título limpio, duración y miniaturas de episodios desde TMDB
+
+**Estado:** Completada en `2.4p6` (`versionCode 43`) y validada en Fire TV físico ([ver cierre en `plan_de_desarrollo.md`](plan_de_desarrollo.md)).
+
+- [x] Conservar el `tmdbId` de la serie en `Tmdb.Summary` y consultar una sola vez por temporada (`/3/tv/{id}/season/{n}?language=es-MX`, caché 24 h en hilo daemon `FF-TMDB`) para obtener título limpio (`name`), sinopsis (`overview`), duración (`runtime`), calificación (`vote_average`) y miniatura (`still_path`) de cada episodio.
+- [x] Mostrar en el panel Cinema del episodio enfocado la sinopsis del capítulo en hasta 2 líneas, título limpio, duración real y calificación TMDB, con respaldo inmediato al portal mientras carga.
+- [x] Enriquecer las tarjetas de la lista de episodios con la miniatura (`still_path`) y el título limpio de TMDB sin asignaciones en `onDraw`.

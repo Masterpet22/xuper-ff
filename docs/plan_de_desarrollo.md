@@ -1,75 +1,86 @@
-# Plan de desarrollo — Detalle enriquecido del episodio enfocado en *Temporadas y episodios* (Propuesta #5)
+# Plan de desarrollo — Sinopsis, título limpio, duración y miniaturas de episodios desde TMDB (Propuesta #6)
 
-**Objetivo:** mostrar en la vista de **Temporadas y episodios** un panel **100 % Cinema** con el detalle enriquecido del episodio enfocado —**título completo en hasta 2 líneas sin recortes, temporada/episodio, duración, calidad (si existe) y progreso visto/restante con barra dedicada**— además de enriquecer la lectura de las tarjetas de episodios y añadir leyenda de mando con contador, manteniendo **0 asignaciones en `onDraw`** y respetando [`reglas_de_interfaz.md`](reglas_de_interfaz.md), [`reglas_de_desarrollo.md`](reglas_de_desarrollo.md) y [`reglas_de_compilación.md`](reglas_de_compilación.md).
+**Objetivo:** aprovechar la API v3 de TMDB (`/3/tv/{tmdb_id}/season/{temporada}?language=es-MX`, **1 sola petición por temporada** cacheada 24 h en el hilo daemon `FF-TMDB`) para enriquecer **Temporadas y episodios** con la **descripción/sinopsis de cada episodio**, su **título limpio en español**, su **duración real**, su **calificación** y su **miniatura propia (`still_path`)**, manteniendo **0 asignaciones en `onDraw`** y respetando [`reglas_de_interfaz.md`](reglas_de_interfaz.md), [`reglas_de_desarrollo.md`](reglas_de_desarrollo.md) y [`reglas_de_compilación.md`](reglas_de_compilación.md).
 
-**Rama de trabajo:** `detalle`
-**Propuesta origen:** Propuesta #5 en [`mejoras_propuestas.md`](mejoras_propuestas.md) (*En curso*).
-**Canal de validación:** `pruebas` (`com.xupertv.ffpr.tv` — **`Xuper PR`**, `VERSION_NAME=2.4p5`, `VERSION_CODE=42`).
+**Rama de trabajo:** `episodios-tmdb`
+**Propuesta origen:** Propuesta #6 en [`mejoras_propuestas.md`](mejoras_propuestas.md) (*En curso*).
+**Canal de validación:** `pruebas` (`com.xupertv.ffpr.tv` — **`Xuper PR`**, `VERSION_NAME=2.4p6`, `VERSION_CODE=43`).
 
 ---
 
 ## Diagnóstico de partida
 
-* En `ui/com/xupertv/plus/tv/Cinema.smali` (`detail()`, rama `if-eqz ep`, líneas 1555–1960):
-  * El *hero* usa altura `h = 320 px` (`y = 0..320`, ya protegido por `DetailMeta.drawHeroScrim`) y el título/logo de la serie termina en `y = 148..150`.
-  * La columna izquierda de temporadas ocupa `x = 47..276` (con encabezado `"Episodios"` en `(52, 250)`) y la columna derecha de episodios ocupa `x = 306..1220` (`w = 914 px`), iniciando en `y = 282` con 3 tarjetas de `120 px` (`y = 282..662`, paso `130 px`).
-  * El espacio superior derecho **`x = 306..1220`, `y = 156..268` (`914 × 112 px`)** está completamente libre sobre la lista de episodios, y el pie **`y = 668..706`** está libre para la leyenda de mando (`y = 692`) y el contador `(x + 1) / total`.
-  * Actualmente cada tarjeta de episodio solo dibuja `"Episodio N"` y una línea simple truncada con `ep.getName()` (sin mostrar duración, temporada/episodio, título completo cuando es largo ni estado textual de progreso), y no existe un panel de resumen del capítulo enfocado.
-  * Además, los episodios devueltos por `c.getEpisodes()` pueden necesitar cruce con `c.history()` (por `key`) para reflejar al instante la posición, duración y estado `completed` más recientes tras reproducir un episodio.
+* En `src/Tmdb.java`:
+  * `fetchDetails(...)` ya resuelve el `id` numérico de la serie en TMDB y obtiene el JSON completo en `extractSummary(JSONObject, boolean)`, pero `Tmdb.Summary` todavía no conserva `tmdbId`, por lo que no puede solicitar el detalle de temporadas.
+* En la auditoría de `2.4p5` sobre *Temporadas y episodios* (*El juego del calamar*):
+  * El portal entrega nombres técnicos como `"El juego del calamar Temporada 1_El juego del calamar T1-01"`, duración `0` y repite la misma portada de la serie en los 9 episodios, sin sinopsis del capítulo.
+  * Con una sola consulta `tv/{tmdbId}/season/{season}?language=es-MX` por temporada se obtienen `name`, `overview`, `runtime`, `vote_average`, `air_date` y `still_path` (`https://image.tmdb.org/t/p/w300/...`) para todos los capítulos de esa temporada a la vez.
 
 ---
 
-## Fase 1 — Estado precalculado y cruce con historial para el episodio enfocado (`DetailMeta.java` + `Api.java` + `Panels.java`)
+## Fase 1 — Caché y consulta por temporada en `src/Tmdb.java`
 
-- [x] **1.1. Declarar accesos de episodios en `src/Api.java` y diseñar el estado en `DetailMeta.java`**
-  - Declarar en `src/Api.java` los campos/métodos reales ya presentes en `Cinema.smali` (package-private): `boolean ep, seasonFocus; int season; java.util.ArrayList seasons; native List<TvItem> list();`.
-  - Crear en `src/DetailMeta.java` el subestado `EpisodeState` (o campos dedicados en `DetailMeta.State`) con firma de caché (`epKey`, `epSeason`, `epNumber`, `epPosSec`, `epDurSec`, `epCompleted`, `epIndex`, `epTotal`, `epSeasonFocus`) para precalcular **fuera de `onDraw`**:
-    * **Título completo envuelto en hasta 2 líneas** (`String[] epTitleLines = new String[2]`, `20 px` bold, `w ≤ 860 px`, limpiando prefijos redundantes si aplica y truncando solo al final de la 2.ª línea si excede).
-    * **Etiqueta de temporada/episodio y metadatos** (`epMetaText`, p. ej. `"Temporada 1 · Episodio 3 · 54 min"` o `"T1 · E3 · 54 min · HD"`, omitiendo duración/calidad cuando falten sin dejar separadores huérfanos `·`).
-    * **Estado de progreso y porcentaje** (`epProgressText`, `epProgressRatio`, `epHasProgress`, `epCompleted`):
-      - Cruzar el episodio enfocado con `c.history()` por `key` (`findEpisodeHistory(TvItem ep, List<TvItem> history)`) tomando los valores más completos de `position`, `duration` y `completed`.
-      - Formatear el estado: `"Completado · 100 %"` (`RATING_HIGH`) si está visto, `"Visto XX % · Restan Y min"` (o `"Visto XX % · Restan H h M min"`) si tiene progreso parcial, o `"Sin reproducir"` (`DIM`) si no ha iniciado.
-    * **Contador y leyenda** (`epCounterText`, p. ej. `"3 / 9"`).
-- [x] **1.2. Sincronizar el episodio enfocado desde `Panels.sync(Cinema)`**
-  - En `src/Panels.java`, cuando `v.ep` esté activo sobre un detalle de serie, resolver el episodio actualmente enfocado (`v.list().get(v.x)` dentro de rango) y llamar a `DetailMeta.resolveEpisode(detailMeta, focusedEp, v.x, v.count(), v.seasonFocus, c.history())`, invalidando la vista si cambió el episodio, el progreso o el foco.
-
----
-
-## Fase 2 — Panel Cinema de detalle del episodio enfocado (`DetailMeta.drawEpisodePanel`)
-
-- [x] **2.1. Implementar `DetailMeta.drawEpisodePanel(Cinema v)` con 0 asignaciones en `onDraw`**
-  - En `src/DetailMeta.java`, dibujar la tarjeta Cinema en la zona libre superior derecha **`x = 306`, `y = 156`, `w = 914`, `h = 112`** (`x = 306..1220`, dejando `14 px` de aire sobre la primera tarjeta de episodio en `y = 282` y sin solapar `"Episodios"` en `(52, 250)` ni el título/logo en `y ≤ 150`):
-    * Contenedor `CARD_BG` (`#EB121216`) con borde sutil `#FF2B2B34`, radio `10 px` y barra lateral izquierda `RED` (`#FFE50914`, `4 px`).
-    * **Fila superior (`y = 182`)**: insignia compacta `T<S> · E<N>` (estilo badge oscuro con acento) + metadatos de duración/calidad (`54 min · HD`) + estado textual de progreso a la derecha (`Visto 42 % · Restan 31 min` / `Completado` en `RATING_HIGH` / `Sin reproducir` en `DIM`).
-    * **Cuerpo central (`y = 210` y `y = 234`)**: título completo del episodio en hasta **2 líneas** (`20 px` bold `WHITE`, `w ≤ 860 px`) sin recortes en títulos largos.
-    * **Franja inferior (`y = 252`)**: si el episodio tiene progreso (`epHasProgress`), barra horizontal Cinema (`h = 5 px`, fondo `#88BBBBBB` + relleno `RED` o `RATING_HIGH` si completado, ancho `260 px` en `x = 326..586`) + resumen compacto a la derecha; si no tiene progreso, resumen discreto de posición en la temporada (`epMetaSubtext`).
-    * **Pie de pantalla (`y = 692`)**: leyenda Cinema `"↑ ↓ Elegir · ← Temporadas · → Episodios · OK Reproducir · Atrás Volver"` en `x = 52` (`DIM`, `15 px`) y contador precalculado `"3 / 9"` alineado a la derecha (`x ≤ 1220`), sin solapar las 3 tarjetas (`y = 282..662`).
-  - Garantizar **0 asignaciones (`new`)** en `drawEpisodePanel(...)` y respaldo limpio si la lista de episodios está vacía o cargando (`"Sin episodios disponibles"`).
+- [x] **1.1. Conservar `tmdbId` en `Tmdb.Summary` y modelar `Tmdb.EpisodeInfo`**
+  - Añadir `final int tmdbId` a `Tmdb.Summary` (conservando todos los constructores sobrecargados existentes) y poblarlo desde `details.optInt("id")` en `extractSummary(JSONObject, boolean)`.
+  - Definir la clase inmutable `Tmdb.EpisodeInfo` (`int episodeNumber`, `String name`, `String overview`, `int runtime`, `double rating`, `String stillUrl`, `String airDate`) y el normalizador seguro `Tmdb.normalizeStillUrl(String)` (prefijo `https://image.tmdb.org/t/p/w300` para rutas relativas `/...`, validado con `PosterLoader.normalizeUrl` y `URI`).
+  - Implementar `Tmdb.extractSeasonEpisodes(JSONObject seasonJson)` devolviendo un mapa/arreglo indexado por `episode_number`.
+- [x] **1.2. Implementar caché LRU de temporadas y `Tmdb.prefetchSeason(...)` en segundo plano**
+  - Añadir cachés dedicados (`SEASON_CACHE` LRU de 24 temporadas con TTL de 24 h, `SEASON_MISS` de 10 min y `SEASON_IN_FLIGHT` para deduplicar solicitudes concurrentes), limpiados también al cambiar la credencial en `updateCredential(...)`.
+  - Implementar `Tmdb.cachedEpisode(int tmdbId, int season, int episodeNumber)` (lectura rápida en caché sin red) y `Tmdb.prefetchSeason(Cinema view, int tmdbId, int season)`:
+    * Reutiliza el ejecutor daemon `WORKER` (`FF-TMDB`) y la credencial efectiva (usuario o token incrustado con respaldo automático ante `401`).
+    * Realiza 1 única llamada `GET tv/{tmdbId}/season/{season}?language=es-MX` y, al terminar, ejecuta en el hilo UI `DetailMeta.syncEpisode(view); view.invalidate();` para refrescar automáticamente el panel y las tarjetas.
+    * Añadir `putSeasonForTest(int tmdbId, int season, Map<Integer, EpisodeInfo> episodes)` para pruebas deterministas sin red.
 
 ---
 
-## Fase 3 — Integración en `Cinema.smali` (`detail()`, rama `ep`) y refresco inmediato en D-pad
+## Fase 2 — Enriquecer el panel Cinema del episodio enfocado con sinopsis, título limpio, duración y calificación (`DetailMeta.java` + `Panels.java`)
 
-- [x] **3.1. Conectar `DetailMeta.drawEpisodePanel(this)` en `Cinema.smali` (`detail()`)**
-  - En `ui/com/xupertv/plus/tv/Cinema.smali` (`detail()`, rama `if-eqz ep`), invocar `DetailMeta.drawEpisodePanel(this)` antes del `return-void` (sin modificar la geometría de las temporadas ni de las 3 tarjetas de episodios en `y = 282..662`, y conservando la barra de progreso individual en cada tarjeta).
-- [x] **3.2. Garantizar actualización inmediata del panel al mover D-pad (`↑ ↓ ← →`)**
-  - Verificar que al desplazarse por episodios (`v.x`) o cambiar de temporada (`v.season` / `v.seasonFocus`), el panel se actualice en el mismo fotograma sin esperar al temporizador de `Cinema.run()` (llamando a `DetailMeta.syncEpisode(this)` o asegurando sincronización antes de pintar / en el flujo de `Panels.sync`, manteniendo **0 asignaciones en `draw*`**).
-  - Nota de arquitectura: si `Cinema.detail()` invoca `DetailMeta.drawEpisodePanel(this)` cuando el usuario pulsa `↑`/`↓` en `Cinema.key()`, asegurar que el refresco de `EpisodeState` se dispare en `Panels.key(...)` / `Cinema.key()` o desde un hook dedicado sin meter asignaciones dentro de `drawEpisodePanel(...)`.
+- [x] **2.1. Integrar `Tmdb.EpisodeInfo` en `DetailMeta.State` y `DetailMeta.resolveEpisode(...)`**
+  - Conectar `DetailMeta.syncEpisode(...)` y `Panels.sync(Cinema)` para que, al estar activa la vista `v.ep` sobre una serie con `tmdbId > 0`:
+    * Dispare `Tmdb.prefetchSeason(v, tmdbId, activeSeason)` si la temporada aún no está en caché (y si aún falta `Summary`, aprovechar el `Tmdb.prefetch(...)` ya en curso).
+    * Consulte `Tmdb.cachedEpisode(tmdbId, season, number)` y lo combine con los datos del episodio del portal y de `c.history()`:
+      - **Título limpio**: priorizar `tmdbEp.name` cuando no esté vacío; respaldo al nombre del portal.
+      - **Sinopsis del episodio**: envolver `tmdbEp.overview` en hasta **2 líneas** (`15 px`, `DIM`, `w ≤ 860 px`) fuera de `onDraw` (`String[] epOverviewLines = new String[2]`). Si no hay sinopsis disponible (o aún carga), mantener el título limpio en hasta 2 líneas sin huecos feos.
+      - **Duración real**: usar duración del episodio/historial si es `> 0`; si es `0`, usar `tmdbEp.runtime` de TMDB (`60 min`, `1 h 5 min`).
+      - **Calificación del episodio**: precalcular `epRatingText` (`★ 8.2`) y `epRatingColor` (`ratingColorFor(rating)`) cuando `tmdbEp.rating >= 0.05`.
+  - Incluir `tmdbEp` en la firma de caché de `DetailMeta.State` para refrescar automáticamente al llegar los datos de TMDB.
+- [x] **2.2. Actualizar el diseño de `DetailMeta.drawEpisodePanel(Cinema)` (0 asignaciones en `onDraw`)**
+  - Ajustar la tarjeta Cinema superior derecha a **`x = 306`, `y = 154`, `w = 914`, `h = 118`** (`y = 154..272`, estrictamente debajo de `LOGO_BOTTOM = 150` y con `10 px` de aire sobre la primera tarjeta en `y = 282`):
+    * **Fila superior (`y = 178`)**: badge `T·E` + insignia compacta de calificación `★ X.X` (si existe) + duración/calidad + estado de progreso alineado a la derecha (`Visto XX % · Restan …` / `Completado · 100 %` / `Sin reproducir`).
+    * **Título (`y = 203`)**: título limpio en `19 px` bold `WHITE` (1 línea cuando haya sinopsis, o hasta 2 líneas si no hay sinopsis).
+    * **Sinopsis del episodio (`y = 223` y `y = 242`)**: hasta **2 líneas** (`15 px`, `DIM`, `w ≤ 860 px`) precalculadas fuera de `onDraw`.
+    * **Franja inferior (`y = 257..264`)**: barra de progreso dedicada (si aplica) + resumen `Episodio X de N · Temporada S`.
+    * **Pie (`y = 692`)**: leyenda D-pad + contador `X / N`.
 
 ---
 
-## Fase 4 — Pruebas automatizadas (`tests/unit_perf.py`), compilación `2.4p5` (`versionCode 42`) y validación en Fire TV
+## Fase 3 — Miniaturas (`still_path`) y títulos limpios de TMDB en las tarjetas de episodios (`DetailMeta.java` + `Cinema.smali`)
+
+- [x] **3.1. Exponer helpers de consulta sin asignaciones en `DetailMeta.java`**
+  - Añadir `DetailMeta.episodePoster(Cinema v, TvItem ep, TvItem series)` y `DetailMeta.episodeTitle(Cinema v, TvItem ep)`:
+    * `episodePoster(...)`: devuelve `tmdbEp.stillUrl` si la temporada está cacheada y trae `stillUrl` válido; si no, `ep.getPoster()` cuando no esté vacío; si no, `series.getPoster()`.
+    * `episodeTitle(...)`: devuelve `tmdbEp.name` cuando esté disponible en caché; si no, `ep.getName()`.
+    * Verificar **0 asignaciones (`new`)** en ambos métodos mediante `javap -c -p`.
+- [x] **3.2. Conectar las tarjetas de episodios en `Cinema.smali` (`detail()`, rama `ep`)**
+  - En `ui/com/xupertv/plus/tv/Cinema.smali` (`detail()`, líneas ~1722–1825):
+    * Sustituir la selección de URL de miniatura del episodio por `DetailMeta.episodePoster(this, ep, series)` antes de `pic(...)`.
+    * Sustituir `ep.getName()` por `DetailMeta.episodeTitle(this, ep)` al pintar el subtítulo de cada tarjeta de episodio.
+
+---
+
+## Fase 4 — Pruebas automatizadas (`tests/unit_perf.py`), compilación `2.4p6` (`versionCode 43`) y validación en Fire TV
 
 - [x] **4.1. Ampliar `tests/unit_perf.py` y ejecutar todas las suites offline**
-  - Añadir en `tests/unit_perf.py` pruebas unitarias completas para:
-    * `DetailMeta.resolveEpisode(...)` y cruce con `c.history()`: episodio sin progreso (`"Sin reproducir"`), episodio con progreso parcial (`"Visto 40 % · Restan 30 min"`, `"Visto 50 % · Restan 1 h 5 min"`), episodio completado (`"Completado · 100 %"`), duración desde episodio o historial, calidad opcional sin separadores huérfanos y títulos largos envueltos en 2 líneas completas sin recorte prematuro.
-    * `DetailMeta.drawEpisodePanel(...)`: renderizado de las 2 líneas de título, badge `T·E`, duración, barra/texto de progreso, leyenda de mando y contador `"3 / 9"`, más degradación limpia con lista vacía.
-    * Sincronización inmediata al cambiar de episodio (`v.x`) o de temporada (`v.seasonFocus`).
-  - Verificar en `verify_bytecode` (`javap -c -p`) **0 asignaciones (`new`)** en `DetailMeta.drawEpisodePanel(...)` y ausencia de llamadas a `resolveEpisode` / `formatRemaining` dentro de `drawEpisodePanel`, más la delegación desde `Cinema.detail()` (rama `ep`).
+  - Añadir pruebas unitarias para:
+    * `Tmdb.extractSummary(...)` conservando `tmdbId`, `Tmdb.extractSeasonEpisodes(...)` y `Tmdb.normalizeStillUrl(...)` (rutas relativas `/still.jpg`, URLs absolutas válidas, rechazo de rutas inválidas).
+    * `DetailMeta.resolveEpisode(...)` y `DetailMeta.drawEpisodePanel(...)` con `Tmdb.EpisodeInfo` cacheado: título limpio en español, sinopsis envuelta en 2 líneas, duración desde TMDB cuando el portal devuelve `0`, calificación `★ X.X`, combinación con progreso de `c.history()` y respaldo limpio cuando TMDB no tenga sinopsis o no haya datos.
+    * `DetailMeta.episodePoster(...)` y `DetailMeta.episodeTitle(...)`: prioridad TMDB → episodio del portal → serie.
+  - Verificar en `verify_bytecode` (`javap -c -p`) **0 asignaciones (`new`)** en `DetailMeta.drawEpisodePanel`, `DetailMeta.episodePoster` y `DetailMeta.episodeTitle`, además de las llamadas en `Cinema.smali`.
   - Ejecutar sin errores: `scripts/check_rd_streams.py`, `tests/check.py`, `tests/navigation.py` y `tests/unit_perf.py`.
-- [x] **4.2. Compilar `Xuper-FF-2.4p5-FireTV-pruebas.apk` (`versionCode 42`), auditar en Fire TV (`10.0.0.56:5555`) y cerrar propuesta**
-  - Compilar, alinear (`zipalign -c -p 4`), firmar con `keystore-pruebas.jks` y verificar `apksigner verify` (v2/v3), `aapt2 dump badging` (`com.xupertv.ffpr.tv` / `Xuper PR` / `2.4p5` / `42`) y `0` clases duplicadas en DEX.
-  - Instalar con `adb install -r` en el Fire TV físico y validar visualmente con capturas en *Temporadas y episodios* (p. ej. *El juego del calamar* y otra serie con títulos largos):
-    * Episodio 1 enfocado (con y sin progreso): panel Cinema superior derecho sin solapar el título/logo ni `"Episodios"` ni la primera tarjeta, título completo visible en 2 líneas, temporada/episodio, duración y progreso claros.
-    * Navegación con `↓` al episodio 2 y 3, cambio de temporada con `←` / `↓` / `→`: actualización inmediata del panel y del contador (`X / N`), leyenda inferior limpia en `y = 692`, **0 apariciones** de interfaz clásica y **0 errores** en Logcat.
-  - Cierre obligatorio: marcar todas las tareas `[x]` en este plan, marcar la **Propuesta #5** como `[x]` **Completada** (`2.4p5`, `versionCode 42`) en [`mejoras_propuestas.md`](mejoras_propuestas.md) y actualizar la Sección 7 de [`reglas_de_compilación.md`](reglas_de_compilación.md).
+- [x] **4.2. Compilar `Xuper-FF-2.4p6-FireTV-pruebas.apk` (`versionCode 43`), auditar en Fire TV (`10.0.0.56:5555`) y cerrar propuesta**
+  - Compilar, alinear (`zipalign -c -p 4`), firmar con `keystore-pruebas.jks` y verificar `apksigner verify` (v2/v3), `aapt2 dump badging` (`com.xupertv.ffpr.tv` / `Xuper PR` / `2.4p6` / `43`) y `0` clases duplicadas en DEX.
+  - Instalar con `adb install -r` en el Fire TV físico y validar visualmente con capturas en *Temporadas y episodios* (*El juego del calamar* Temporada 1 y Temporada 2):
+    * Confirmar en el panel superior derecho: **título limpio de TMDB**, **sinopsis en 2 líneas**, **duración real (`60 min`)**, **calificación (`★ X.X`)** y estado de progreso sin solapamientos ni recortes.
+    * Confirmar en las tarjetas de episodios: **miniaturas propias (`still_path`)** distintas por capítulo y **títulos limpios** en lugar de los nombres técnicos del portal.
+    * Confirmar actualización instantánea al mover D-pad (`↓`, `←`, cambio a Temporada 2), **0 apariciones** de interfaz clásica y **0 errores** en Logcat.
+  - Cierre obligatorio: marcar todas las tareas `[x]` en este plan, marcar la **Propuesta #6** como `[x]` **Completada** (`2.4p6`, `versionCode 43`) en [`mejoras_propuestas.md`](mejoras_propuestas.md) y actualizar la Sección 7 de [`reglas_de_compilación.md`](reglas_de_compilación.md).

@@ -1718,29 +1718,9 @@
     invoke-virtual/range {v0 .. v6}, Lcom/xupertv/plus/tv/Cinema;->box(FFFFIF)V
 
     .line 557
-    invoke-virtual {v13}, Lcom/xupertv/plus/tv/TvItem;->getPoster()Ljava/lang/String;
+    invoke-static {p0, v13, v8}, Lcom/xupertv/plus/tv/DetailMeta;->episodePoster(Lcom/xupertv/plus/tv/Cinema;Lcom/xupertv/plus/tv/TvItem;Lcom/xupertv/plus/tv/TvItem;)Ljava/lang/String;
 
-    move-result-object v0
-
-    invoke-virtual {v0}, Ljava/lang/String;->isEmpty()Z
-
-    move-result v0
-
-    if-eqz v0, :cond_4
-
-    invoke-virtual {v8}, Lcom/xupertv/plus/tv/TvItem;->getPoster()Ljava/lang/String;
-
-    move-result-object v0
-
-    goto :goto_5
-
-    :cond_4
-    invoke-virtual {v13}, Lcom/xupertv/plus/tv/TvItem;->getPoster()Ljava/lang/String;
-
-    move-result-object v0
-
-    :goto_5
-    move-object v1, v0
+    move-result-object v1
 
     add-int/lit8 v0, v14, 0x6
 
@@ -1806,7 +1786,7 @@
 
     invoke-virtual/range {v0 .. v7}, Lcom/xupertv/plus/tv/Cinema;->text(Ljava/lang/String;FFFIFZ)V
 
-    invoke-virtual {v13}, Lcom/xupertv/plus/tv/TvItem;->getName()Ljava/lang/String;
+    invoke-static {p0, v13}, Lcom/xupertv/plus/tv/DetailMeta;->episodeTitle(Lcom/xupertv/plus/tv/Cinema;Lcom/xupertv/plus/tv/TvItem;)Ljava/lang/String;
 
     move-result-object v1
 

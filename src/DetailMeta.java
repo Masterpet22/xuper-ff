@@ -59,12 +59,13 @@ final class DetailMeta {
     static final float PROGRESS_TEXT_SIZE = 15f;
     static final float PROGRESS_TEXT_MAX_W = 380f;
     static final float EP_TITLE_WIDTH = 860f;
-    static final float EP_TITLE_SIZE = 20f;
+    static final float EP_TITLE_SIZE = 19f;
+    static final float EP_OVERVIEW_SIZE = 15f;
     static final float EP_BADGE_SIZE = 15f;
     static final float EP_PANEL_X = 306f;
-    static final float EP_PANEL_Y = 156f;
+    static final float EP_PANEL_Y = 154f;
     static final float EP_PANEL_W = 914f;
-    static final float EP_PANEL_H = 112f;
+    static final float EP_PANEL_H = 118f;
     static final float EP_INNER_X = 326f;
     static final float EP_INNER_RIGHT = 1200f;
     static final float EP_BAR_W = 260f;
@@ -158,12 +159,18 @@ final class DetailMeta {
         int epIndex = -1;
         int epTotal = -1;
         boolean epSeasonFocus;
+        Tmdb.EpisodeInfo epTmdb;
 
         String epBadgeText = "";
         float epBadgeWidth;
+        boolean epHasRating;
+        String epRatingText = "";
+        int epRatingColor = RATING_LOW;
+        float epRatingWidth;
         String epMetaText = "";
         String epSubText = "";
         final String[] epTitleLines = {"", ""};
+        final String[] epOverviewLines = {"", ""};
         String epProgressText = "";
         float epProgressWidth;
         float epProgressRatio;
@@ -298,6 +305,39 @@ final class DetailMeta {
             st.progressCompleted ? RATING_HIGH : WHITE, PROGRESS_TEXT_MAX_W, true);
     }
 
+    private static Tmdb.EpisodeInfo cachedEpisodeInfo(Cinema v, TvItem ep) {
+        if (v == null || ep == null) return null;
+        Panels panels = Panels.states.get(v);
+        if (panels == null) return null;
+        Tmdb.Summary summary = panels.detailMeta.summary;
+        if (summary == null || summary.tmdbId <= 0) return null;
+        return Tmdb.cachedEpisode(summary.tmdbId, ep.getSeason(), ep.getNumber());
+    }
+
+    static String episodePoster(Cinema v, TvItem ep, TvItem series) {
+        Tmdb.EpisodeInfo tmdb = cachedEpisodeInfo(v, ep);
+        if (tmdb != null && !tmdb.stillUrl.isEmpty()) return tmdb.stillUrl;
+        if (ep != null) {
+            String p = ep.getPoster();
+            if (p != null && !p.isEmpty()) return p;
+        }
+        if (series != null) {
+            String sp = series.getPoster();
+            if (sp != null) return sp;
+        }
+        return "";
+    }
+
+    static String episodeTitle(Cinema v, TvItem ep) {
+        Tmdb.EpisodeInfo tmdb = cachedEpisodeInfo(v, ep);
+        if (tmdb != null && !tmdb.name.isEmpty()) return tmdb.name;
+        if (ep != null) {
+            String name = ep.getName();
+            if (name != null) return name;
+        }
+        return "";
+    }
+
     static void drawEpisodePanel(Cinema v) {
         if (v == null) return;
         v.box(EP_PANEL_X - 1f, EP_PANEL_Y - 1f, EP_PANEL_W + 2f, EP_PANEL_H + 2f, EP_PANEL_BORDER, 11f);
@@ -313,43 +353,56 @@ final class DetailMeta {
             return;
         }
 
-        // Fila superior: insignia T·E, metadatos (duración/calidad) y estado de progreso
-        v.box(EP_INNER_X - 1f, 165f, st.epBadgeWidth + 2f, 24f, RATING_BORDER, 7f);
-        v.box(EP_INNER_X, 166f, st.epBadgeWidth, 22f, RATING_BG, 6f);
-        v.box(EP_INNER_X, 170f, 3f, 14f, RED, 1.5f);
-        v.text(st.epBadgeText, EP_INNER_X + 10f, 182f, EP_BADGE_SIZE, WHITE, Float.POSITIVE_INFINITY, true);
+        // Fila superior: insignia T·E, calificación opcional, metadatos y estado de progreso
+        v.box(EP_INNER_X - 1f, 161f, st.epBadgeWidth + 2f, 22f, RATING_BORDER, 7f);
+        v.box(EP_INNER_X, 162f, st.epBadgeWidth, 20f, RATING_BG, 6f);
+        v.box(EP_INNER_X, 165f, 3f, 14f, RED, 1.5f);
+        v.text(st.epBadgeText, EP_INNER_X + 10f, 177f, EP_BADGE_SIZE, WHITE, Float.POSITIVE_INFINITY, true);
+
+        float metaX = EP_INNER_X + st.epBadgeWidth + 10f;
+        if (st.epHasRating) {
+            v.box(metaX - 1f, 161f, st.epRatingWidth + 2f, 22f, RATING_BORDER, 7f);
+            v.box(metaX, 162f, st.epRatingWidth, 20f, RATING_BG, 6f);
+            v.box(metaX, 165f, 3f, 14f, st.epRatingColor, 1.5f);
+            v.text(st.epRatingText, metaX + 9f, 177f, 14f, st.epRatingColor, Float.POSITIVE_INFINITY, true);
+            metaX += st.epRatingWidth + 10f;
+        }
 
         float progX = Math.max(880f, EP_INNER_RIGHT - st.epProgressWidth);
         if (!st.epProgressText.isEmpty()) {
             int progCol = st.epProgressCompleted ? RATING_HIGH : (st.epHasProgress ? WHITE : DIM);
-            v.text(st.epProgressText, progX, 182f, 15f, progCol, EP_INNER_RIGHT - progX, st.epHasProgress);
+            v.text(st.epProgressText, progX, 177f, 15f, progCol, EP_INNER_RIGHT - progX, st.epHasProgress);
         }
 
-        float metaX = EP_INNER_X + st.epBadgeWidth + 12f;
         float metaMaxW = (st.epProgressText.isEmpty() ? EP_INNER_RIGHT : progX - 18f) - metaX;
         if (!st.epMetaText.isEmpty() && metaMaxW > 40f) {
-            v.text(st.epMetaText, metaX, 182f, 15f, DIM, metaMaxW, false);
+            v.text(st.epMetaText, metaX, 177f, 15f, DIM, metaMaxW, false);
         }
 
-        // Cuerpo central: título completo del episodio en hasta 2 líneas
+        // Cuerpo central: título limpio + sinopsis de TMDB en hasta 2 líneas (o 2 líneas de título sin sinopsis)
         if (!st.epTitleLines[0].isEmpty()) {
-            v.text(st.epTitleLines[0], EP_INNER_X, 211f, EP_TITLE_SIZE, WHITE, Float.POSITIVE_INFINITY, true);
+            v.text(st.epTitleLines[0], EP_INNER_X, 203f, EP_TITLE_SIZE, WHITE, Float.POSITIVE_INFINITY, true);
         }
-        if (!st.epTitleLines[1].isEmpty()) {
-            v.text(st.epTitleLines[1], EP_INNER_X, 235f, EP_TITLE_SIZE, WHITE, Float.POSITIVE_INFINITY, true);
+        if (!st.epOverviewLines[0].isEmpty()) {
+            v.text(st.epOverviewLines[0], EP_INNER_X, 223f, EP_OVERVIEW_SIZE, DIM, Float.POSITIVE_INFINITY, false);
+            if (!st.epOverviewLines[1].isEmpty()) {
+                v.text(st.epOverviewLines[1], EP_INNER_X, 242f, EP_OVERVIEW_SIZE, DIM, Float.POSITIVE_INFINITY, false);
+            }
+        } else if (!st.epTitleLines[1].isEmpty()) {
+            v.text(st.epTitleLines[1], EP_INNER_X, 227f, EP_TITLE_SIZE, WHITE, Float.POSITIVE_INFINITY, true);
         }
 
         // Franja inferior: barra de progreso dedicada + contexto de episodio/temporada
         if (st.epHasProgress) {
-            v.box(EP_INNER_X, 250f, EP_BAR_W, 5f, EP_TRACK_BG, 3f);
+            v.box(EP_INNER_X, 257f, EP_BAR_W, 5f, EP_TRACK_BG, 3f);
             float fillW = Math.max(4f, Math.min(EP_BAR_W, EP_BAR_W * st.epProgressRatio));
-            v.box(EP_INNER_X, 250f, fillW, 5f, st.epProgressCompleted ? RATING_HIGH : RED, 3f);
+            v.box(EP_INNER_X, 257f, fillW, 5f, st.epProgressCompleted ? RATING_HIGH : RED, 3f);
             if (!st.epSubText.isEmpty()) {
-                v.text(st.epSubText, EP_INNER_X + EP_BAR_W + 14f, 257f, 14f, DIM,
+                v.text(st.epSubText, EP_INNER_X + EP_BAR_W + 14f, 263f, 14f, DIM,
                     EP_INNER_RIGHT - (EP_INNER_X + EP_BAR_W + 14f), false);
             }
         } else if (!st.epSubText.isEmpty()) {
-            v.text(st.epSubText, EP_INNER_X, 257f, 14f, DIM, EP_TITLE_WIDTH, false);
+            v.text(st.epSubText, EP_INNER_X, 263f, 14f, DIM, EP_TITLE_WIDTH, false);
         }
 
         // Pie de pantalla: leyenda D-pad y contador
@@ -841,22 +894,38 @@ final class DetailMeta {
     }
 
     static boolean syncEpisode(State st, Cinema v) {
-        if (st == null || v == null || v.c == null || !v.ep || v.c.getDetail() == null) {
-            return st != null && resolveEpisode(st, null, -1, 0, false, null);
+        TvItem det = v == null || v.c == null ? null : v.c.getDetail();
+        if (st == null || det == null || !v.ep) {
+            return st != null && resolveEpisode(st, null, -1, 0, false, null, null);
         }
         List<TvItem> eps = v.list();
         int total = eps == null ? 0 : eps.size();
         int idx = total > 0 ? Math.max(0, Math.min(v.x, total - 1)) : -1;
         TvItem focused = idx >= 0 ? eps.get(idx) : null;
-        return resolveEpisode(st, focused, idx, total, v.seasonFocus, v.c.history());
+        Tmdb.EpisodeInfo tmdbEp = null;
+        if (focused != null) {
+            Tmdb.Summary summary = st.summary;
+            if (summary == null) summary = Tmdb.cachedSummary(Tmdb.cacheKey(det));
+            int tmdbId = summary == null ? 0 : summary.tmdbId;
+            if (tmdbId > 0 && focused.getSeason() >= 0) {
+                tmdbEp = Tmdb.cachedEpisode(tmdbId, focused.getSeason(), focused.getNumber());
+                Tmdb.prefetchSeason(v, tmdbId, focused.getSeason());
+            }
+        }
+        return resolveEpisode(st, focused, idx, total, v.seasonFocus, v.c.history(), tmdbEp);
     }
 
     static boolean resolveEpisode(State st, TvItem ep, int index, int total, boolean seasonFocus, List<TvItem> history) {
+        return resolveEpisode(st, ep, index, total, seasonFocus, history, null);
+    }
+
+    static boolean resolveEpisode(State st, TvItem ep, int index, int total, boolean seasonFocus,
+            List<TvItem> history, Tmdb.EpisodeInfo tmdbEp) {
         if (st == null) return false;
         if (ep == null) {
             boolean changed = !st.epKey.isEmpty() || !st.epRawName.isEmpty() || st.epIndex != -1
-                || st.epTotal != 0 || st.epSeasonFocus != seasonFocus || !st.epBadgeText.isEmpty()
-                || !st.epProgressText.isEmpty() || !st.epCounterText.isEmpty();
+                || st.epTotal != 0 || st.epSeasonFocus != seasonFocus || st.epTmdb != null
+                || !st.epBadgeText.isEmpty() || !st.epProgressText.isEmpty() || !st.epCounterText.isEmpty();
             if (!changed) return false;
             st.epKey = "";
             st.epRawName = "";
@@ -868,11 +937,17 @@ final class DetailMeta {
             st.epIndex = -1;
             st.epTotal = 0;
             st.epSeasonFocus = seasonFocus;
+            st.epTmdb = null;
             st.epBadgeText = "";
             st.epBadgeWidth = 0f;
+            st.epHasRating = false;
+            st.epRatingText = "";
+            st.epRatingColor = RATING_LOW;
+            st.epRatingWidth = 0f;
             st.epMetaText = "";
             st.epSubText = "";
             Arrays.fill(st.epTitleLines, "");
+            Arrays.fill(st.epOverviewLines, "");
             st.epProgressText = "";
             st.epProgressWidth = 0f;
             st.epProgressRatio = 0f;
@@ -900,7 +975,8 @@ final class DetailMeta {
         String rawName = oneLine(ep.getName());
         if (key.equals(st.epKey) && rawName.equals(st.epRawName) && season == st.epSeason && number == st.epNumber
                 && posSec == st.epPosSec && durSec == st.epDurSec && completed == st.epCompleted
-                && safeIndex == st.epIndex && safeTotal == st.epTotal && seasonFocus == st.epSeasonFocus) {
+                && safeIndex == st.epIndex && safeTotal == st.epTotal && seasonFocus == st.epSeasonFocus
+                && st.epTmdb == tmdbEp) {
             return false;
         }
         st.epKey = key;
@@ -913,6 +989,7 @@ final class DetailMeta {
         st.epIndex = safeIndex;
         st.epTotal = safeTotal;
         st.epSeasonFocus = seasonFocus;
+        st.epTmdb = tmdbEp;
 
         Paint measure = st.measure;
         if (season > 0 && number > 0) {
@@ -928,22 +1005,47 @@ final class DetailMeta {
         measure.setTextSize(EP_BADGE_SIZE);
         st.epBadgeWidth = Math.max(66f, measure.measureText(st.epBadgeText) + 22f);
 
+        if (tmdbEp != null && tmdbEp.rating >= 0.05) {
+            st.epHasRating = true;
+            st.epRatingText = String.format(Locale.US, "★ %.1f", tmdbEp.rating);
+            st.epRatingColor = ratingColorFor(tmdbEp.rating);
+            measure.setTypeface(Cinema.bold);
+            measure.setTextSize(14f);
+            st.epRatingWidth = Math.max(58f, measure.measureText(st.epRatingText) + 18f);
+        } else {
+            st.epHasRating = false;
+            st.epRatingText = "";
+            st.epRatingColor = RATING_LOW;
+            st.epRatingWidth = 0f;
+        }
+
         StringBuilder metaSb = new StringBuilder();
         if (season > 0 && number > 0) {
             appendDot(metaSb, "Temporada " + season + " · Episodio " + number);
         } else if (number > 0) {
             appendDot(metaSb, "Episodio " + number);
         }
-        int durMin = dur > 0.0 ? Math.max(1, (int) Math.round(dur / 60.0)) : 0;
+        int durMin = dur > 0.0 ? Math.max(1, (int) Math.round(dur / 60.0)) : (tmdbEp != null ? tmdbEp.runtime : 0);
         if (durMin > 0) appendDot(metaSb, formatDurationMinutes(durMin));
         String quality = oneLine(ep.getQuality());
         if (!quality.isEmpty()) appendDot(metaSb, quality);
         st.epMetaText = metaSb.toString();
 
-        String title = rawName.isEmpty() ? (number > 0 ? "Episodio " + number : "Episodio") : rawName;
+        String tmdbTitle = tmdbEp == null ? "" : oneLine(tmdbEp.name);
+        String title = !tmdbTitle.isEmpty() ? tmdbTitle : (rawName.isEmpty() ? (number > 0 ? "Episodio " + number : "Episodio") : rawName);
+        String overview = tmdbEp == null ? "" : oneLine(tmdbEp.overview);
         measure.setTypeface(Cinema.bold);
         measure.setTextSize(EP_TITLE_SIZE);
-        wrapLines(measure, title, st.epTitleLines, EP_TITLE_WIDTH);
+        if (!overview.isEmpty()) {
+            st.epTitleLines[0] = fitText(measure, title, EP_TITLE_WIDTH);
+            st.epTitleLines[1] = "";
+            measure.setTypeface(Typeface.DEFAULT);
+            measure.setTextSize(EP_OVERVIEW_SIZE);
+            wrapLines(measure, overview, st.epOverviewLines, EP_TITLE_WIDTH);
+        } else {
+            wrapLines(measure, title, st.epTitleLines, EP_TITLE_WIDTH);
+            Arrays.fill(st.epOverviewLines, "");
+        }
 
         if (completed || (dur > 0.0 && pos >= dur)) {
             st.epHasProgress = true;

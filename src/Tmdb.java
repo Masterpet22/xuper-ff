@@ -43,6 +43,10 @@ final class Tmdb {
     private static final long CACHE_AGE = 24L * 60 * 60 * 1000;
     private static final long MISS_AGE = 10L * 60 * 1000;
     private static final String[] NO_NAMES = new String[0];
+    private static final EpisodeInfo[] NO_EPISODES = new EpisodeInfo[0];
+    private static final String STILL_BASE = "https://image.tmdb.org/t/p/w300";
+    private static final int MAX_SEASON_CACHE = 24;
+    private static final int DIRECT_EPISODE_LIMIT = 256;
     private static final ExecutorService WORKER = Executors.newSingleThreadExecutor(new ThreadFactory() {
         @Override public Thread newThread(Runnable task) {
             Thread thread = new Thread(task, "FF-TMDB");
@@ -61,6 +65,13 @@ final class Tmdb {
         }
     };
     private static final Map<String, Object> IN_FLIGHT = new LinkedHashMap<>();
+    private static final ArrayList<CachedSeason> SEASON_CACHE = new ArrayList<>(MAX_SEASON_CACHE);
+    private static final Map<String, Long> SEASON_MISS = new LinkedHashMap<String, Long>(16, 0.75f, true) {
+        @Override protected boolean removeEldestEntry(Map.Entry<String, Long> eldest) {
+            return size() > 48;
+        }
+    };
+    private static final Map<String, Object> SEASON_IN_FLIGHT = new LinkedHashMap<>();
     private static final RectF LOGO_BOUNDS = new RectF();
     private static volatile Bitmap logo;
     private static volatile String bundledCredential;
@@ -83,6 +94,7 @@ final class Tmdb {
         final String[] cast;
         final String originalTitle;
         final String releaseDate;
+        final int tmdbId;
 
         Summary(double rating, int voteCount, int year, int runtime, int seasons, int episodes, String[] genres, String tagline) {
             this(rating, voteCount, year, runtime, seasons, episodes, genres, tagline, "");
@@ -91,12 +103,19 @@ final class Tmdb {
         Summary(double rating, int voteCount, int year, int runtime, int seasons, int episodes, String[] genres,
                 String tagline, String logoUrl) {
             this(rating, voteCount, year, runtime, seasons, episodes, genres, tagline, logoUrl,
-                "", "", NO_NAMES, "", "");
+                "", "", NO_NAMES, "", "", 0);
         }
 
         Summary(double rating, int voteCount, int year, int runtime, int seasons, int episodes, String[] genres,
                 String tagline, String logoUrl, String overview, String director, String[] cast,
                 String originalTitle, String releaseDate) {
+            this(rating, voteCount, year, runtime, seasons, episodes, genres, tagline, logoUrl,
+                overview, director, cast, originalTitle, releaseDate, 0);
+        }
+
+        Summary(double rating, int voteCount, int year, int runtime, int seasons, int episodes, String[] genres,
+                String tagline, String logoUrl, String overview, String director, String[] cast,
+                String originalTitle, String releaseDate, int tmdbId) {
             this.rating = rating;
             this.voteCount = voteCount;
             this.year = year;
@@ -111,6 +130,75 @@ final class Tmdb {
             this.cast = cast == null ? NO_NAMES : cast;
             this.originalTitle = originalTitle == null ? "" : originalTitle;
             this.releaseDate = releaseDate == null ? "" : releaseDate;
+            this.tmdbId = Math.max(0, tmdbId);
+        }
+    }
+
+    static final class EpisodeInfo {
+        final int episodeNumber;
+        final String name;
+        final String overview;
+        final int runtime;
+        final double rating;
+        final String stillUrl;
+        final String airDate;
+
+        EpisodeInfo(int episodeNumber, String name, String overview, int runtime, double rating,
+                String stillUrl, String airDate) {
+            this.episodeNumber = episodeNumber;
+            this.name = name == null ? "" : name;
+            this.overview = overview == null ? "" : overview;
+            this.runtime = Math.max(0, runtime);
+            this.rating = Double.isFinite(rating) && rating >= 0.05 && rating <= 10.0 ? rating : 0.0;
+            this.stillUrl = stillUrl == null ? "" : stillUrl;
+            this.airDate = airDate == null ? "" : airDate;
+        }
+    }
+
+    private static final class CachedSeason {
+        final int tmdbId;
+        final int season;
+        final EpisodeInfo[] byNumber;
+        final EpisodeInfo[] overflow;
+        final long added = System.currentTimeMillis();
+
+        CachedSeason(int tmdbId, int season, Map<Integer, EpisodeInfo> episodes) {
+            this.tmdbId = tmdbId;
+            this.season = season;
+            int maxDirect = -1;
+            int overflowCount = 0;
+            if (episodes != null) {
+                for (EpisodeInfo info : episodes.values()) {
+                    if (info == null || info.episodeNumber < 0) continue;
+                    if (info.episodeNumber < DIRECT_EPISODE_LIMIT) {
+                        if (info.episodeNumber > maxDirect) maxDirect = info.episodeNumber;
+                    } else {
+                        overflowCount++;
+                    }
+                }
+            }
+            this.byNumber = maxDirect >= 0 ? new EpisodeInfo[maxDirect + 1] : NO_EPISODES;
+            this.overflow = overflowCount > 0 ? new EpisodeInfo[overflowCount] : NO_EPISODES;
+            if (episodes != null) {
+                int oi = 0;
+                for (EpisodeInfo info : episodes.values()) {
+                    if (info == null || info.episodeNumber < 0) continue;
+                    if (info.episodeNumber < DIRECT_EPISODE_LIMIT) {
+                        this.byNumber[info.episodeNumber] = info;
+                    } else if (oi < this.overflow.length) {
+                        this.overflow[oi++] = info;
+                    }
+                }
+            }
+        }
+
+        EpisodeInfo get(int episodeNumber) {
+            if (episodeNumber < 0) return null;
+            if (episodeNumber < byNumber.length) return byNumber[episodeNumber];
+            for (int i = 0; i < overflow.length; i++) {
+                if (overflow[i].episodeNumber == episodeNumber) return overflow[i];
+            }
+            return null;
         }
     }
 
@@ -200,6 +288,9 @@ final class Tmdb {
             CACHE.clear();
             MISS_CACHE.clear();
             IN_FLIGHT.clear();
+            SEASON_CACHE.clear();
+            SEASON_MISS.clear();
+            SEASON_IN_FLIGHT.clear();
         }
     }
 
@@ -238,6 +329,118 @@ final class Tmdb {
             if (summary == null && text == null) CACHE.remove(key);
             else CACHE.put(key, new CachedInfo(text == null ? "" : text, summary));
             MISS_CACHE.remove(key);
+        }
+    }
+
+    static EpisodeInfo cachedEpisode(int tmdbId, int season, int episodeNumber) {
+        if (tmdbId <= 0 || season < 0 || episodeNumber <= 0) return null;
+        long now = System.currentTimeMillis();
+        synchronized (CACHE) {
+            for (int i = SEASON_CACHE.size() - 1; i >= 0; i--) {
+                CachedSeason entry = SEASON_CACHE.get(i);
+                if (entry.tmdbId == tmdbId && entry.season == season) {
+                    return now - entry.added < CACHE_AGE ? entry.get(episodeNumber) : null;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static boolean hasValidSeasonLocked(int tmdbId, int season, long now) {
+        for (int i = SEASON_CACHE.size() - 1; i >= 0; i--) {
+            CachedSeason entry = SEASON_CACHE.get(i);
+            if (entry.tmdbId == tmdbId && entry.season == season) {
+                return now - entry.added < CACHE_AGE;
+            }
+        }
+        return false;
+    }
+
+    private static void storeSeasonLocked(int tmdbId, int season, Map<Integer, EpisodeInfo> episodes) {
+        for (int i = SEASON_CACHE.size() - 1; i >= 0; i--) {
+            CachedSeason entry = SEASON_CACHE.get(i);
+            if (entry.tmdbId == tmdbId && entry.season == season) {
+                SEASON_CACHE.remove(i);
+                break;
+            }
+        }
+        if (episodes != null) {
+            if (SEASON_CACHE.size() >= MAX_SEASON_CACHE) SEASON_CACHE.remove(0);
+            SEASON_CACHE.add(new CachedSeason(tmdbId, season, episodes));
+        }
+    }
+
+    static void putSeasonForTest(int tmdbId, int season, Map<Integer, EpisodeInfo> episodes) {
+        if (tmdbId <= 0 || season < 0) return;
+        String key = tmdbId + ":" + season;
+        synchronized (CACHE) {
+            storeSeasonLocked(tmdbId, season, episodes);
+            SEASON_MISS.remove(key);
+        }
+    }
+
+    static void prefetchSeason(final Cinema view, final int tmdbId, final int season) {
+        if (view == null || tmdbId <= 0 || season < 0) return;
+        Context context = view.getContext();
+        if (context == null) return;
+        final SharedPreferences prefs = context.getSharedPreferences(PREFS, 0);
+        final String bundled = bundledCredential(context);
+        final String token = effectiveCredential(prefs, bundled);
+        if (token.isEmpty()) return;
+
+        long now = System.currentTimeMillis();
+        final String key = tmdbId + ":" + season;
+        final Object request;
+        synchronized (CACHE) {
+            if (hasValidSeasonLocked(tmdbId, season, now)) return;
+            Long missedAt = SEASON_MISS.get(key);
+            if (missedAt != null && now - missedAt.longValue() < MISS_AGE) return;
+            if (SEASON_IN_FLIGHT.containsKey(key)) return;
+            request = new Object();
+            SEASON_IN_FLIGHT.put(key, request);
+        }
+        WORKER.execute(new Runnable() {
+            @Override public void run() {
+                Map<Integer, EpisodeInfo> episodes = null;
+                try {
+                    episodes = loadSeasonEpisodes(token, bundled, tmdbId, season);
+                } finally {
+                    boolean updated = false;
+                    synchronized (CACHE) {
+                        if (SEASON_IN_FLIGHT.remove(key, request) && token.equals(effectiveCredential(prefs, bundled))) {
+                            if (episodes != null) {
+                                storeSeasonLocked(tmdbId, season, episodes);
+                                SEASON_MISS.remove(key);
+                                updated = true;
+                            } else {
+                                SEASON_MISS.put(key, Long.valueOf(System.currentTimeMillis()));
+                            }
+                        }
+                    }
+                    if (updated) {
+                        ((View) view).post(new Runnable() {
+                            @Override public void run() {
+                                DetailMeta.syncEpisode(view);
+                                view.invalidate();
+                            }
+                        });
+                    }
+                }
+            }
+        });
+    }
+
+    private static Map<Integer, EpisodeInfo> loadSeasonEpisodes(String token, String bundled, int tmdbId, int season) {
+        try {
+            JSONObject payload = get(token, "tv/" + tmdbId + "/season/" + season + "?language=" + LANGUAGE);
+            return extractSeasonEpisodes(payload);
+        } catch (ApiError error) {
+            if (error.status == 401 && !bundled.isEmpty() && !bundled.equals(token)) {
+                return loadSeasonEpisodes(bundled, "", tmdbId, season);
+            }
+            return null;
+        } catch (Exception ignored) {
+            return null;
         }
     }
 
@@ -519,7 +722,43 @@ final class Tmdb {
         String[] cast = credits == null ? NO_NAMES : extractNames(credits.optJSONArray("cast"), 12);
         return new Summary(rating, votes, year, runtime, seasons, episodes, genres, tagline, selectBestLogo(details),
             text(details, "overview"), director, cast, text(details, series ? "original_name" : "original_title"),
-            releaseDate);
+            releaseDate, Math.max(0, details.optInt("id")));
+    }
+
+    static Map<Integer, EpisodeInfo> extractSeasonEpisodes(JSONObject seasonJson) {
+        if (seasonJson == null) return null;
+        JSONArray list = seasonJson.optJSONArray("episodes");
+        Map<Integer, EpisodeInfo> out = new LinkedHashMap<>();
+        if (list == null) return out;
+        for (int i = 0; i < list.length(); i++) {
+            JSONObject ep = list.optJSONObject(i);
+            if (ep == null) continue;
+            int number = ep.optInt("episode_number", -1);
+            if (number <= 0) continue;
+            int votes = ep.optInt("vote_count");
+            double rating = votes > 0 ? ep.optDouble("vote_average", 0.0) : 0.0;
+            int runtime = Math.max(0, ep.optInt("runtime"));
+            out.put(Integer.valueOf(number), new EpisodeInfo(
+                number,
+                text(ep, "name"),
+                text(ep, "overview"),
+                runtime,
+                rating,
+                normalizeStillUrl(text(ep, "still_path")),
+                text(ep, "air_date")
+            ));
+        }
+        return out;
+    }
+
+    static String normalizeStillUrl(String rawUrl) {
+        if (rawUrl == null) return "";
+        String s = rawUrl.trim();
+        if (s.isEmpty() || "null".equalsIgnoreCase(s)) return "";
+        if (s.startsWith("/") && !s.startsWith("//") && !s.startsWith("/t/p/") && !s.startsWith("/public/images/")) {
+            s = STILL_BASE + s;
+        }
+        return normalizeLogoUrl(s);
     }
 
     static String selectBestLogo(JSONObject details) {

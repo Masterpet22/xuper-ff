@@ -3621,6 +3621,128 @@ public class SuiteTv {
         assert st.epBadgeText.isEmpty() && st.epCounterText.isEmpty();
     }
 
+    static void testTmdbSeasonEpisodes() throws Exception {
+        // 1. tmdbId conservado en extractSummary y normalización de still_path
+        JSONObject showJson = new JSONObject()
+            .put("id", 93405)
+            .put("vote_count", 15000)
+            .put("vote_average", 8.2)
+            .put("first_air_date", "2021-09-17")
+            .put("number_of_seasons", 3)
+            .put("number_of_episodes", 22)
+            .put("overview", "Serie de suspenso");
+        Tmdb.Summary summary = Tmdb.extractSummary(showJson, true);
+        assert summary != null && summary.tmdbId == 93405;
+
+        assert "https://image.tmdb.org/t/p/w300/still1.jpg".equals(Tmdb.normalizeStillUrl("/still1.jpg"));
+        assert "https://image.tmdb.org/t/p/w500/still2.png".equals(Tmdb.normalizeStillUrl("https://image.tmdb.org/t/p/w500/still2.png"));
+        assert "".equals(Tmdb.normalizeStillUrl(""));
+        assert "".equals(Tmdb.normalizeStillUrl("/vector.svg"));
+
+        // 2. Extracción de episodios de temporada + caché (incluyendo episodio >= 256)
+        JSONObject seasonJson = new JSONObject().put("episodes", new JSONArray()
+            .put(new JSONObject()
+                .put("episode_number", 1)
+                .put("name", "Luz roja, luz verde")
+                .put("overview", "Con la esperanza de ganar dinero fácil, un jugador endeudado y desesperado acepta participar en un enigmático juego infantil que pronto se vuelve mortal para todos los concursantes.")
+                .put("runtime", 60)
+                .put("vote_average", 8.3)
+                .put("vote_count", 420)
+                .put("still_path", "/ep1_still.jpg")
+                .put("air_date", "2021-09-17"))
+            .put(new JSONObject()
+                .put("episode_number", 2)
+                .put("name", "Infierno")
+                .put("overview", "")
+                .put("runtime", 63)
+                .put("vote_average", 7.8)
+                .put("vote_count", 0)
+                .put("still_path", "")
+                .put("air_date", "2021-09-17"))
+            .put(new JSONObject()
+                .put("episode_number", 300)
+                .put("name", "Especial 300")
+                .put("overview", "Episodio en arreglo de desborde.")
+                .put("runtime", 24)
+                .put("vote_average", 8.0)
+                .put("vote_count", 10)
+                .put("still_path", "/ep300.jpg")));
+        Map<Integer, Tmdb.EpisodeInfo> extracted = Tmdb.extractSeasonEpisodes(seasonJson);
+        assert extracted.size() == 3;
+        assert "Luz roja, luz verde".equals(extracted.get(1).name);
+        assert extracted.get(1).runtime == 60 && Math.abs(extracted.get(1).rating - 8.3) < 0.01;
+        assert "https://image.tmdb.org/t/p/w300/ep1_still.jpg".equals(extracted.get(1).stillUrl);
+        assert extracted.get(2).rating == 0.0; // vote_count == 0 => sin calificación
+
+        Tmdb.putSeasonForTest(93405, 1, extracted);
+        assert Tmdb.cachedEpisode(93405, 1, 1) != null;
+        assert "Especial 300".equals(Tmdb.cachedEpisode(93405, 1, 300).name);
+        assert Tmdb.cachedEpisode(93405, 1, 99) == null;
+
+        // 3. Integración con DetailMeta (panel de episodio + episodePoster + episodeTitle)
+        MockCtrl ctrl = new MockCtrl();
+        MockCinema v = new MockCinema(ctrl);
+        Panels panels = Panels.of(v);
+        DetailMeta.State st = panels.detailMeta;
+
+        MockItem series = new MockItem("series", "El juego del calamar", "ser-sq-tmdb");
+        series.id = "sq-93405";
+        series.poster = "https://portal.example.com/series_poster.jpg";
+        ctrl.detail = series;
+        Tmdb.putCachedForTest(series, "TMDB", summary);
+        DetailMeta.resolve(st, series, null, null, summary, null);
+
+        MockItem ep1 = new MockItem("series", "El juego del calamar Temporada 1_El juego del calamar T1-01", "ep-sq-t1-1", true, 1, 1);
+        ep1.poster = "";
+        MockItem ep2 = new MockItem("series", "El juego del calamar T1-02", "ep-sq-t1-2", true, 1, 2);
+        ep2.poster = "https://portal.example.com/ep2_portal.jpg";
+        MockItem ep3 = new MockItem("series", "El juego del calamar T1-03", "ep-sq-t1-3", true, 1, 3);
+        ep3.poster = "";
+
+        // Historial parcial para ep1 (24 min vistos de 60 min = 40%, restan 36 min)
+        MockItem hist1 = new MockItem("series", ep1.name, ep1.key, true, 1, 1);
+        hist1.duration = 3600.0;
+        hist1.position = 1440.0;
+        ctrl.histItems = Arrays.<TvItem>asList(hist1);
+
+        v.mockList = Arrays.<TvItem>asList(ep1, ep2, ep3);
+        v.ep = true;
+        v.x = 0;
+        DetailMeta.syncEpisode(v);
+
+        assert "T1 · E1".equals(st.epBadgeText);
+        assert st.epHasRating && "★ 8.3".equals(st.epRatingText) && st.epRatingColor == DetailMeta.RATING_HIGH;
+        assert "Temporada 1 · Episodio 1 · 1 h".equals(st.epMetaText);
+        assert "Luz roja, luz verde".equals(st.epTitleLines[0]) && st.epTitleLines[1].isEmpty();
+        assert !st.epOverviewLines[0].isEmpty() && !st.epOverviewLines[1].isEmpty() : "La sinopsis debe envolverse en 2 líneas";
+        assert "Visto 40 % · Restan 36 min".equals(st.epProgressText);
+
+        v.drawnTexts.clear();
+        DetailMeta.drawEpisodePanel(v);
+        assert v.drawnTexts.contains("★ 8.3");
+        assert v.drawnTexts.contains("Luz roja, luz verde");
+        assert v.drawnTexts.contains(st.epOverviewLines[0]) && v.drawnTexts.contains(st.epOverviewLines[1]);
+
+        // ep2 sin overview TMDB ni duración portal -> usa runtime TMDB (63 min = 1 h 3 min) y sin rating
+        v.x = 1;
+        DetailMeta.syncEpisode(v);
+        assert !st.epHasRating;
+        assert "Temporada 1 · Episodio 2 · 1 h 3 min".equals(st.epMetaText);
+        assert "Infierno".equals(st.epTitleLines[0]) && st.epOverviewLines[0].isEmpty();
+
+        // Prioridad de episodePoster y episodeTitle (TMDB -> episodio portal -> serie)
+        assert "https://image.tmdb.org/t/p/w300/ep1_still.jpg".equals(DetailMeta.episodePoster(v, ep1, series));
+        assert "https://portal.example.com/ep2_portal.jpg".equals(DetailMeta.episodePoster(v, ep2, series));
+        assert "https://portal.example.com/series_poster.jpg".equals(DetailMeta.episodePoster(v, ep3, series));
+        assert "Luz roja, luz verde".equals(DetailMeta.episodeTitle(v, ep1));
+        assert "Infierno".equals(DetailMeta.episodeTitle(v, ep2));
+        assert "El juego del calamar T1-03".equals(DetailMeta.episodeTitle(v, ep3));
+
+        // Limpiar caché de prueba
+        Tmdb.putSeasonForTest(93405, 1, null);
+        Tmdb.putCachedForTest(series, null, null);
+    }
+
     static void testTmdbSharedCredential() throws Exception {
         MockCtrl ctrl = new MockCtrl();
         MockCinema v = new MockCinema(ctrl);
@@ -3682,6 +3804,7 @@ public class SuiteTv {
         testDetailTitle();
         testHeroScrimAndProgress();
         testEpisodeDetailPanel();
+        testTmdbSeasonEpisodes();
         testTmdbSharedCredential();
         testPanels();
         testModals();
@@ -3710,6 +3833,9 @@ def verify_bytecode(out_dir: Path) -> None:
     scrim_draw = javap_detail.split("static void drawHeroScrim(", 1)[1].split("\n\n", 1)[0]
     progress_draw = javap_detail.split("static void drawProgress(", 1)[1].split("\n\n", 1)[0]
     ep_panel_draw = javap_detail.split("static void drawEpisodePanel(", 1)[1].split("\n\n", 1)[0]
+    ep_info_lookup = javap_detail.split("private static com.xupertv.plus.tv.Tmdb$EpisodeInfo cachedEpisodeInfo(", 1)[1].split("\n\n", 1)[0]
+    ep_poster_lookup = javap_detail.split("static java.lang.String episodePoster(", 1)[1].split("\n\n", 1)[0]
+    ep_title_lookup = javap_detail.split("static java.lang.String episodeTitle(", 1)[1].split("\n\n", 1)[0]
     title_descriptor = re.search(r"descriptor: (\S+)", title_draw)[1]
     cinema_detail = cinema_code.split(".method detail()V", 1)[1].split(".end method", 1)[0]
     assert f"Lcom/xupertv/plus/tv/DetailMeta;->drawTitle{title_descriptor}" in cinema_detail
@@ -3719,13 +3845,15 @@ def verify_bytecode(out_dir: Path) -> None:
     episode_block, detail_block = cinema_detail.split("\n    :cond_a\n", 1)
     assert "if-eqz v1, :cond_a" in episode_block
     assert "Lcom/xupertv/plus/tv/DetailMeta;->drawEpisodePanel(Lcom/xupertv/plus/tv/Cinema;)V" in episode_block
+    assert "Lcom/xupertv/plus/tv/DetailMeta;->episodePoster(Lcom/xupertv/plus/tv/Cinema;Lcom/xupertv/plus/tv/TvItem;Lcom/xupertv/plus/tv/TvItem;)Ljava/lang/String;" in episode_block
+    assert "Lcom/xupertv/plus/tv/DetailMeta;->episodeTitle(Lcom/xupertv/plus/tv/Cinema;Lcom/xupertv/plus/tv/TvItem;)Ljava/lang/String;" in episode_block
     assert "Lcom/xupertv/plus/tv/DetailMeta;->syncEpisode(Lcom/xupertv/plus/tv/Cinema;)V" in cinema_code
     assert f"Lcom/xupertv/plus/tv/DetailMeta;->draw{descriptor}" in detail_block
     assert "Cinema;->plot(" not in cinema_detail
     assert "Lcom/xupertv/plus/tv/DetailMeta;->drawProgress(Lcom/xupertv/plus/tv/Cinema;Lcom/xupertv/plus/tv/TvItem;)V" in detail_block
     assert "mul-int/lit8 v2, v7, 0x32" in detail_block and "add-int/lit16 v3, v2, 0x13e" in detail_block
     assert "const/high16 v3, 0x44090000" in detail_block and "const/16 v9, 0x235" in detail_block
-    for body in (detail_draw, detail_draw_state, plot_draw, title_draw, logo_draw, scrim_draw, progress_draw, ep_panel_draw):
+    for body in (detail_draw, detail_draw_state, plot_draw, title_draw, logo_draw, scrim_draw, progress_draw, ep_panel_draw, ep_info_lookup, ep_poster_lookup, ep_title_lookup):
         assert not re.search(r"^\s*\d+:\s+(?:new|newarray|anewarray|multianewarray)\b", body, re.M), body
         assert not re.search(r"//.*(?:rebuild|resolve|prefetch|cachedSummary|formatRemaining|findResume|resolveEpisode|syncEpisode)", body), body
     cinema_refs = set(re.findall(r"com/xupertv/plus/tv/Cinema\.([\w$]+):([^\s]+)", javap_panels))
@@ -3842,6 +3970,15 @@ def verify_bytecode(out_dir: Path) -> None:
             assert " new " not in line, f"Asignación innecesaria en DetailMeta.{mname}: {line}"
     assert "Lcom/xupertv/plus/tv/DetailMeta;->drawHeroScrim(Lcom/xupertv/plus/tv/Cinema;I)V" in cinema_code, "Cinema.hero debe delegar en DetailMeta.drawHeroScrim"
     assert "Lcom/xupertv/plus/tv/DetailMeta;->drawProgress(Lcom/xupertv/plus/tv/Cinema;Lcom/xupertv/plus/tv/TvItem;)V" in cinema_code, "Cinema.detail debe delegar en DetailMeta.drawProgress"
+
+    javap_tmdb = subprocess.check_output(
+        ["javap", "-c", "-p", str(out_dir / "com/xupertv/plus/tv/Tmdb.class")]
+    ).decode("latin-1").replace("\r\n", "\n")
+    ep_cache_start = javap_tmdb.index("static com.xupertv.plus.tv.Tmdb$EpisodeInfo cachedEpisode(int, int, int);")
+    ep_cache_end = javap_tmdb.find("\n\n", ep_cache_start)
+    ep_cache_body = javap_tmdb[ep_cache_start:] if ep_cache_end < 0 else javap_tmdb[ep_cache_start:ep_cache_end]
+    for line in ep_cache_body.splitlines():
+        assert " new " not in line, f"Asignación innecesaria en Tmdb.cachedEpisode: {line}"
 
     # Confirmar ausencia de asignaciones en todos los métodos de dibujo de Modals.java y sellado de v.base
     javap_modals = subprocess.check_output(
