@@ -1650,6 +1650,8 @@
 
     if-lt v9, v1, :cond_1
 
+    invoke-static {p0}, Lcom/xupertv/plus/tv/DetailMeta;->drawEpisodePanel(Lcom/xupertv/plus/tv/Cinema;)V
+
     .line 559
     return-void
 
@@ -5195,6 +5197,8 @@
     goto :goto_11
 
     :cond_4e
+    invoke-static {v0}, Lcom/xupertv/plus/tv/DetailMeta;->syncEpisode(Lcom/xupertv/plus/tv/Cinema;)V
+
     invoke-virtual {v0}, Lcom/xupertv/plus/tv/Cinema;->invalidate()V
 
     :goto_11

@@ -8,12 +8,13 @@ import org.json.*;
 class Cinema extends View {
  Cinema(){super(null);}
  static final Typeface bold=Typeface.DEFAULT_BOLD;
- NativeTvController c;Canvas g;View base;String page,query; boolean classic,paused,rail,light,quick,typing;int group,filter,r,menu,key,x;
+ NativeTvController c;Canvas g;View base;String page,query; boolean classic,paused,rail,light,quick,typing,ep,seasonFocus;int group,filter,r,menu,key,x,season;
  android.util.LruCache cache;
  Guide guide;
  java.util.ArrayList<TvItem> rd;
+ java.util.ArrayList seasons;
  List<TvItem> indexed;
- native TvItem item(); native void brand(); native void avatar(int x,int y,int size,int col); native void sidebar(); native void detail(); native void gridDraw(); native void prepareQuery() throws Exception; native int count();
+ native TvItem item(); native List<TvItem> list(); native void brand(); native void avatar(int x,int y,int size,int col); native void sidebar(); native void detail(); native void gridDraw(); native void prepareQuery() throws Exception; native int count();
  native String mode();native void tile(TvItem t,int x,int y,int w,int h,boolean focus);
  native void title(String s,float x,float y,float w,float size);
  native void text(String s,float x,float y,float size,int color,float w,boolean bold);

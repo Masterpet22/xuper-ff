@@ -29,6 +29,10 @@ final class DetailMeta {
     static final int RATING_HIGH = 0xff2ec27e;
     static final int RATING_MID = 0xfff5c211;
     static final int RATING_LOW = 0xffa6a6b2;
+    static final int RED = 0xffe50914;
+    static final int EP_PANEL_BG = 0xeb121216;
+    static final int EP_PANEL_BORDER = 0xff2b2b34;
+    static final int EP_TRACK_BG = 0x88bbbbbb;
 
     static final int MAX_PILLS = 3;
     static final float START_X = 54f;
@@ -54,6 +58,18 @@ final class DetailMeta {
     static final float PROGRESS_TEXT_Y = 310f;
     static final float PROGRESS_TEXT_SIZE = 15f;
     static final float PROGRESS_TEXT_MAX_W = 380f;
+    static final float EP_TITLE_WIDTH = 860f;
+    static final float EP_TITLE_SIZE = 20f;
+    static final float EP_BADGE_SIZE = 15f;
+    static final float EP_PANEL_X = 306f;
+    static final float EP_PANEL_Y = 156f;
+    static final float EP_PANEL_W = 914f;
+    static final float EP_PANEL_H = 112f;
+    static final float EP_INNER_X = 326f;
+    static final float EP_INNER_RIGHT = 1200f;
+    static final float EP_BAR_W = 260f;
+    static final float EP_LEGEND_Y = 692f;
+    static final String EP_LEGEND = "↑ ↓ Elegir · ← Temporadas · → Episodios · OK Reproducir · Atrás Volver";
     private static final int COMPACT_CAST_LIMIT = 3;
     private static final Pattern WHITESPACE = Pattern.compile("[\\s\\p{Z}]+");
     private static final float TITLE_X = 52f;
@@ -131,6 +147,30 @@ final class DetailMeta {
         int resumeEpisode;
         String progressText = "";
         boolean progressCompleted;
+
+        String epKey = "";
+        String epRawName = "";
+        int epSeason = -1;
+        int epNumber = -1;
+        int epPosSec = -1;
+        int epDurSec = -1;
+        boolean epCompleted;
+        int epIndex = -1;
+        int epTotal = -1;
+        boolean epSeasonFocus;
+
+        String epBadgeText = "";
+        float epBadgeWidth;
+        String epMetaText = "";
+        String epSubText = "";
+        final String[] epTitleLines = {"", ""};
+        String epProgressText = "";
+        float epProgressWidth;
+        float epProgressRatio;
+        boolean epHasProgress;
+        boolean epProgressCompleted;
+        String epCounterText = "";
+        float epCounterWidth;
     }
 
     private DetailMeta() {}
@@ -256,6 +296,67 @@ final class DetailMeta {
         if (rKey != null && !rKey.isEmpty() && !rKey.equals(st.resumeKey)) return;
         v.text(st.progressText, PROGRESS_TEXT_X, PROGRESS_TEXT_Y, PROGRESS_TEXT_SIZE,
             st.progressCompleted ? RATING_HIGH : WHITE, PROGRESS_TEXT_MAX_W, true);
+    }
+
+    static void drawEpisodePanel(Cinema v) {
+        if (v == null) return;
+        v.box(EP_PANEL_X - 1f, EP_PANEL_Y - 1f, EP_PANEL_W + 2f, EP_PANEL_H + 2f, EP_PANEL_BORDER, 11f);
+        v.box(EP_PANEL_X, EP_PANEL_Y, EP_PANEL_W, EP_PANEL_H, EP_PANEL_BG, 10f);
+        v.box(EP_PANEL_X, EP_PANEL_Y + 10f, 4f, EP_PANEL_H - 20f, RED, 2f);
+
+        Panels panels = Panels.states.get(v);
+        State st = panels == null ? null : panels.detailMeta;
+        if (st == null || st.epBadgeText.isEmpty()) {
+            String msg = v.c != null && v.c.getDetailLoading() ? "Cargando episodios…" : "Sin episodios disponibles";
+            v.text(msg, EP_INNER_X, 218f, EP_TITLE_SIZE, DIM, EP_TITLE_WIDTH, false);
+            v.text(EP_LEGEND, 52f, EP_LEGEND_Y, 15f, DIM, 1020f, false);
+            return;
+        }
+
+        // Fila superior: insignia T·E, metadatos (duración/calidad) y estado de progreso
+        v.box(EP_INNER_X - 1f, 165f, st.epBadgeWidth + 2f, 24f, RATING_BORDER, 7f);
+        v.box(EP_INNER_X, 166f, st.epBadgeWidth, 22f, RATING_BG, 6f);
+        v.box(EP_INNER_X, 170f, 3f, 14f, RED, 1.5f);
+        v.text(st.epBadgeText, EP_INNER_X + 10f, 182f, EP_BADGE_SIZE, WHITE, Float.POSITIVE_INFINITY, true);
+
+        float progX = Math.max(880f, EP_INNER_RIGHT - st.epProgressWidth);
+        if (!st.epProgressText.isEmpty()) {
+            int progCol = st.epProgressCompleted ? RATING_HIGH : (st.epHasProgress ? WHITE : DIM);
+            v.text(st.epProgressText, progX, 182f, 15f, progCol, EP_INNER_RIGHT - progX, st.epHasProgress);
+        }
+
+        float metaX = EP_INNER_X + st.epBadgeWidth + 12f;
+        float metaMaxW = (st.epProgressText.isEmpty() ? EP_INNER_RIGHT : progX - 18f) - metaX;
+        if (!st.epMetaText.isEmpty() && metaMaxW > 40f) {
+            v.text(st.epMetaText, metaX, 182f, 15f, DIM, metaMaxW, false);
+        }
+
+        // Cuerpo central: título completo del episodio en hasta 2 líneas
+        if (!st.epTitleLines[0].isEmpty()) {
+            v.text(st.epTitleLines[0], EP_INNER_X, 211f, EP_TITLE_SIZE, WHITE, Float.POSITIVE_INFINITY, true);
+        }
+        if (!st.epTitleLines[1].isEmpty()) {
+            v.text(st.epTitleLines[1], EP_INNER_X, 235f, EP_TITLE_SIZE, WHITE, Float.POSITIVE_INFINITY, true);
+        }
+
+        // Franja inferior: barra de progreso dedicada + contexto de episodio/temporada
+        if (st.epHasProgress) {
+            v.box(EP_INNER_X, 250f, EP_BAR_W, 5f, EP_TRACK_BG, 3f);
+            float fillW = Math.max(4f, Math.min(EP_BAR_W, EP_BAR_W * st.epProgressRatio));
+            v.box(EP_INNER_X, 250f, fillW, 5f, st.epProgressCompleted ? RATING_HIGH : RED, 3f);
+            if (!st.epSubText.isEmpty()) {
+                v.text(st.epSubText, EP_INNER_X + EP_BAR_W + 14f, 257f, 14f, DIM,
+                    EP_INNER_RIGHT - (EP_INNER_X + EP_BAR_W + 14f), false);
+            }
+        } else if (!st.epSubText.isEmpty()) {
+            v.text(st.epSubText, EP_INNER_X, 257f, 14f, DIM, EP_TITLE_WIDTH, false);
+        }
+
+        // Pie de pantalla: leyenda D-pad y contador
+        v.text(EP_LEGEND, 52f, EP_LEGEND_Y, 15f, DIM, 1020f, false);
+        if (!st.epCounterText.isEmpty()) {
+            v.text(st.epCounterText, 1220f - st.epCounterWidth, EP_LEGEND_Y, 16f, DIM, Float.POSITIVE_INFINITY, true);
+        }
     }
 
     static void draw(Cinema v, TvItem item) {
@@ -442,14 +543,18 @@ final class DetailMeta {
     }
 
     private static void wrapPlot(Paint paint, String remaining, String[] lines) {
+        wrapLines(paint, remaining, lines, PLOT_WIDTH);
+    }
+
+    private static void wrapLines(Paint paint, String remaining, String[] lines, float maxWidth) {
         Arrays.fill(lines, "");
         for (int i = 0; i < lines.length && !remaining.isEmpty(); i++) {
-            if (paint.measureText(remaining) <= PLOT_WIDTH) {
+            if (paint.measureText(remaining) <= maxWidth) {
                 lines[i] = remaining;
                 break;
             }
             boolean last = i == lines.length - 1;
-            float width = last ? PLOT_WIDTH - paint.measureText("…") : PLOT_WIDTH;
+            float width = last ? maxWidth - paint.measureText("…") : maxWidth;
             int end = paint.breakText(remaining, true, width, null);
             if (end > 0 && Character.isHighSurrogate(remaining.charAt(end - 1))) end--;
             if (end == 0) break;
@@ -457,7 +562,7 @@ final class DetailMeta {
             if (space > 0) end = space;
             String line = remaining.substring(0, end);
             if (last) {
-                lines[i] = fitText(paint, line + "…", PLOT_WIDTH);
+                lines[i] = fitText(paint, line + "…", maxWidth);
                 break;
             }
             lines[i] = line;
@@ -718,6 +823,187 @@ final class DetailMeta {
         return null;
     }
 
+    static TvItem findEpisodeHistory(TvItem ep, List<TvItem> history) {
+        if (ep == null || history == null || history.isEmpty()) return null;
+        String key = safe(ep.getKey());
+        if (key.isEmpty()) return null;
+        for (int i = 0; i < history.size(); i++) {
+            TvItem entry = history.get(i);
+            if (entry != null && key.equals(entry.getKey())) return entry;
+        }
+        return null;
+    }
+
+    static void syncEpisode(Cinema v) {
+        if (v == null) return;
+        Panels panels = Panels.states.get(v);
+        if (panels != null) syncEpisode(panels.detailMeta, v);
+    }
+
+    static boolean syncEpisode(State st, Cinema v) {
+        if (st == null || v == null || v.c == null || !v.ep || v.c.getDetail() == null) {
+            return st != null && resolveEpisode(st, null, -1, 0, false, null);
+        }
+        List<TvItem> eps = v.list();
+        int total = eps == null ? 0 : eps.size();
+        int idx = total > 0 ? Math.max(0, Math.min(v.x, total - 1)) : -1;
+        TvItem focused = idx >= 0 ? eps.get(idx) : null;
+        return resolveEpisode(st, focused, idx, total, v.seasonFocus, v.c.history());
+    }
+
+    static boolean resolveEpisode(State st, TvItem ep, int index, int total, boolean seasonFocus, List<TvItem> history) {
+        if (st == null) return false;
+        if (ep == null) {
+            boolean changed = !st.epKey.isEmpty() || !st.epRawName.isEmpty() || st.epIndex != -1
+                || st.epTotal != 0 || st.epSeasonFocus != seasonFocus || !st.epBadgeText.isEmpty()
+                || !st.epProgressText.isEmpty() || !st.epCounterText.isEmpty();
+            if (!changed) return false;
+            st.epKey = "";
+            st.epRawName = "";
+            st.epSeason = -1;
+            st.epNumber = -1;
+            st.epPosSec = -1;
+            st.epDurSec = -1;
+            st.epCompleted = false;
+            st.epIndex = -1;
+            st.epTotal = 0;
+            st.epSeasonFocus = seasonFocus;
+            st.epBadgeText = "";
+            st.epBadgeWidth = 0f;
+            st.epMetaText = "";
+            st.epSubText = "";
+            Arrays.fill(st.epTitleLines, "");
+            st.epProgressText = "";
+            st.epProgressWidth = 0f;
+            st.epProgressRatio = 0f;
+            st.epHasProgress = false;
+            st.epProgressCompleted = false;
+            st.epCounterText = "";
+            st.epCounterWidth = 0f;
+            return true;
+        }
+        TvItem hist = findEpisodeHistory(ep, history);
+        boolean completed = ep.getCompleted() || (hist != null && hist.getCompleted());
+        double epDur = finiteNonNegative(ep.getDuration());
+        double histDur = hist == null ? 0.0 : finiteNonNegative(hist.getDuration());
+        double epPos = finiteNonNegative(ep.getPosition());
+        double histPos = hist == null ? 0.0 : finiteNonNegative(hist.getPosition());
+        double pos = Math.max(epPos, histPos);
+        double dur = (hist != null && histPos >= epPos && histDur > 0.0) ? histDur : (epDur > 0.0 ? epDur : histDur);
+        int posSec = (int) Math.floor(pos);
+        int durSec = (int) Math.floor(dur);
+        int season = ep.getSeason();
+        int number = ep.getNumber();
+        int safeTotal = Math.max(0, total);
+        int safeIndex = safeTotal > 0 ? Math.max(0, Math.min(index, safeTotal - 1)) : -1;
+        String key = safe(ep.getKey());
+        String rawName = oneLine(ep.getName());
+        if (key.equals(st.epKey) && rawName.equals(st.epRawName) && season == st.epSeason && number == st.epNumber
+                && posSec == st.epPosSec && durSec == st.epDurSec && completed == st.epCompleted
+                && safeIndex == st.epIndex && safeTotal == st.epTotal && seasonFocus == st.epSeasonFocus) {
+            return false;
+        }
+        st.epKey = key;
+        st.epRawName = rawName;
+        st.epSeason = season;
+        st.epNumber = number;
+        st.epPosSec = posSec;
+        st.epDurSec = durSec;
+        st.epCompleted = completed;
+        st.epIndex = safeIndex;
+        st.epTotal = safeTotal;
+        st.epSeasonFocus = seasonFocus;
+
+        Paint measure = st.measure;
+        if (season > 0 && number > 0) {
+            st.epBadgeText = "T" + season + " · E" + number;
+        } else if (number > 0) {
+            st.epBadgeText = "E" + number;
+        } else if (season > 0) {
+            st.epBadgeText = "T" + season;
+        } else {
+            st.epBadgeText = "Episodio";
+        }
+        measure.setTypeface(Cinema.bold);
+        measure.setTextSize(EP_BADGE_SIZE);
+        st.epBadgeWidth = Math.max(66f, measure.measureText(st.epBadgeText) + 22f);
+
+        StringBuilder metaSb = new StringBuilder();
+        if (season > 0 && number > 0) {
+            appendDot(metaSb, "Temporada " + season + " · Episodio " + number);
+        } else if (number > 0) {
+            appendDot(metaSb, "Episodio " + number);
+        }
+        int durMin = dur > 0.0 ? Math.max(1, (int) Math.round(dur / 60.0)) : 0;
+        if (durMin > 0) appendDot(metaSb, formatDurationMinutes(durMin));
+        String quality = oneLine(ep.getQuality());
+        if (!quality.isEmpty()) appendDot(metaSb, quality);
+        st.epMetaText = metaSb.toString();
+
+        String title = rawName.isEmpty() ? (number > 0 ? "Episodio " + number : "Episodio") : rawName;
+        measure.setTypeface(Cinema.bold);
+        measure.setTextSize(EP_TITLE_SIZE);
+        wrapLines(measure, title, st.epTitleLines, EP_TITLE_WIDTH);
+
+        if (completed || (dur > 0.0 && pos >= dur)) {
+            st.epHasProgress = true;
+            st.epProgressCompleted = true;
+            st.epProgressRatio = 1f;
+            st.epProgressText = "Completado · 100 %";
+        } else if (dur > 0.0 && pos > 0.0) {
+            double ratio = Math.min(1.0, Math.max(0.0, pos / dur));
+            int pct = Math.max(1, Math.min(99, (int) Math.round(ratio * 100.0)));
+            st.epHasProgress = true;
+            st.epProgressCompleted = false;
+            st.epProgressRatio = (float) ratio;
+            st.epProgressText = "Visto " + pct + " % · " + formatRemainingText(dur - pos);
+        } else {
+            st.epHasProgress = false;
+            st.epProgressCompleted = false;
+            st.epProgressRatio = 0f;
+            st.epProgressText = "Sin reproducir";
+        }
+        measure.setTypeface(st.epHasProgress ? Cinema.bold : Typeface.DEFAULT);
+        measure.setTextSize(15f);
+        st.epProgressWidth = Math.min(320f, measure.measureText(st.epProgressText));
+
+        if (safeTotal > 0 && safeIndex >= 0) {
+            StringBuilder subSb = new StringBuilder();
+            subSb.append("Episodio ").append(safeIndex + 1).append(" de ").append(safeTotal);
+            if (season > 0) subSb.append(" · Temporada ").append(season);
+            if (seasonFocus) subSb.append(" · Seleccionando temporada");
+            st.epSubText = subSb.toString();
+            st.epCounterText = (safeIndex + 1) + " / " + safeTotal;
+            measure.setTypeface(Cinema.bold);
+            measure.setTextSize(16f);
+            st.epCounterWidth = measure.measureText(st.epCounterText);
+        } else {
+            st.epSubText = "";
+            st.epCounterText = "";
+            st.epCounterWidth = 0f;
+        }
+        return true;
+    }
+
+    private static String formatDurationMinutes(int mins) {
+        if (mins <= 0) return "";
+        if (mins < 60) return mins + " min";
+        int hours = mins / 60;
+        int rem = mins % 60;
+        if (rem == 0) return hours + " h";
+        return hours + " h " + rem + " min";
+    }
+
+    private static String formatRemainingText(double remSec) {
+        int remMin = Math.max(1, (int) Math.ceil(remSec / 60.0));
+        if (remMin == 1) return "Resta 1 min";
+        if (remMin < 60) return "Restan " + remMin + " min";
+        int hours = remMin / 60;
+        int mins = remMin % 60;
+        if (mins == 0) return "Restan " + hours + " h";
+        return "Restan " + hours + " h " + mins + " min";
+    }
+
     static String formatRemaining(TvItem resume) {
         if (resume == null) return "";
         boolean completed = resume.getCompleted();
@@ -729,13 +1015,7 @@ final class DetailMeta {
             : "";
         double remSec = completed ? 0.0 : dur - pos;
         if (completed || remSec <= 0.0) return prefix + "Visto";
-        int remMin = Math.max(1, (int) Math.ceil(remSec / 60.0));
-        if (remMin == 1) return prefix + "Resta 1 min";
-        if (remMin < 60) return prefix + "Restan " + remMin + " min";
-        int hours = remMin / 60;
-        int mins = remMin % 60;
-        if (mins == 0) return prefix + "Restan " + hours + " h";
-        return prefix + "Restan " + hours + " h " + mins + " min";
+        return prefix + formatRemainingText(remSec);
     }
 
     private static boolean updateProgress(State st, TvItem resume) {

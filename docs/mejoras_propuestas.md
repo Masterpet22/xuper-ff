@@ -10,7 +10,7 @@ Aprovechar al máximo los metadatos de TMDB que la aplicación **ya descarga en 
 - [x] **2. Logo oficial de título de TMDB (`logo`) con respaldo tipográfico** — **Completada** (`2.4p2`, `versionCode 39`)
 - [x] **3. Sinopsis completa + panel *"Información y reparto"* en Cinema** — **Completada** (`2.4p3`, `versionCode 40`)
 - [x] **4. Mejor contraste del *backdrop* y progreso en *Continuar viendo*** — **Completada** (`2.4p4`, `versionCode 41`)
-- [ ] **5. Detalle enriquecido del episodio enfocado en *Temporadas y episodios*** — *Pendiente*
+- [x] **5. Detalle enriquecido del episodio enfocado en *Temporadas y episodios*** — **Completada** (`2.4p5`, `versionCode 42`)
 
 ---
 
@@ -58,6 +58,6 @@ Aprovechar al máximo los metadatos de TMDB que la aplicación **ya descarga en 
 
 ## 5. Detalle enriquecido del episodio enfocado en *Temporadas y episodios*
 
-**Estado:** Pendiente
+**Estado:** Completada en `2.4p5` (`versionCode 42`) y validada en Fire TV físico ([ver cierre en `plan_de_desarrollo.md`](plan_de_desarrollo.md)).
 
-- [ ] Mostrar al navegar la lista de episodios de una serie el título completo, temporada/episodio, duración y progreso visto del capítulo enfocado sin recortes.
+- [x] Mostrar al navegar la lista de episodios de una serie el título completo, temporada/episodio, duración y progreso visto del capítulo enfocado sin recortes.

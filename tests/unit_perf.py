@@ -1061,8 +1061,10 @@ class MockCinema extends Cinema {
     int prepareQueryCalls = 0;
     int gridDrawCalls = 0;
     int resultCount = 0;
+    List<TvItem> mockList = Collections.emptyList();
     MockCinema(MockCtrl ctrl) { this.c = ctrl; this.page = "home"; this.query = ""; this.cache = new android.util.LruCache(); }
     TvItem item() { return null; }
+    List<TvItem> list() { return mockList; }
     void brand() {}
     void sidebar() {}
     void detail() {}
@@ -3505,6 +3507,120 @@ public class SuiteTv {
         assert v.barCalls == 1 && v.drawnTexts.isEmpty();
     }
 
+    static void testEpisodeDetailPanel() throws Exception {
+        MockCtrl ctrl = new MockCtrl();
+        List<Float> textYs = new ArrayList<>();
+        List<Integer> textColors = new ArrayList<>();
+        List<Integer> boxColors = new ArrayList<>();
+        MockCinema v = new MockCinema(ctrl) {
+            @Override void text(String text, float x, float y, float size, int color, float width, boolean bold) {
+                super.text(text, x, y, size, color, width, bold);
+                textYs.add(y);
+                textColors.add(color);
+            }
+            @Override void box(float l, float y, float w, float h, int col, float radius) {
+                super.box(l, y, w, h, col, radius);
+                boxColors.add(col);
+            }
+        };
+        Panels panels = Panels.of(v);
+        DetailMeta.State st = panels.detailMeta;
+
+        // 1. Estado vacío y cargando
+        ctrl.detailLoading = true;
+        DetailMeta.drawEpisodePanel(v);
+        assert v.drawnTexts.contains("Cargando episodios…");
+        assert v.drawnTexts.contains(DetailMeta.EP_LEGEND);
+        ctrl.detailLoading = false;
+        v.drawnTexts.clear();
+        DetailMeta.drawEpisodePanel(v);
+        assert v.drawnTexts.contains("Sin episodios disponibles");
+
+        // 2. Episodios con título largo, historial parcial, completado y sin progreso
+        MockItem series = new MockItem("series", "El juego del calamar", "ser-sq");
+        series.id = "sq-id";
+        ctrl.detail = series;
+
+        MockItem ep1 = new MockItem("series",
+            "Luz roja, luz verde: una jornada inolvidable donde los jugadores descubren por primera vez el verdadero precio del juego infantil y cada paso cuenta para sobrevivir",
+            "ep-sq-1-1", true, 1, 1);
+        ep1.quality = "HD";
+        MockItem ep2 = new MockItem("series", "Infierno", "ep-sq-1-2", true, 1, 2);
+        ep2.duration = 7800.0; // 130 min = 2 h 10 min
+        ep2.position = 3900.0; // 50%, restan 65 min = 1 h 5 min
+        MockItem ep3 = new MockItem("series", "El hombre del paraguas", "ep-sq-1-3", true, 1, 3);
+        ep3.duration = 3300.0; // 55 min
+
+        // Historial hidrata progreso de ep1 (40%, restan 30 min) y completado de ep3
+        MockItem hist1 = new MockItem("series", ep1.name, ep1.key, true, 1, 1);
+        hist1.duration = 3000.0; // 50 min
+        hist1.position = 1200.0; // 40%, restan 1800s = 30 min
+        MockItem hist3 = new MockItem("series", ep3.name, ep3.key, true, 1, 3);
+        hist3.duration = 3300.0;
+        hist3.completed = true;
+        ctrl.histItems = Arrays.<TvItem>asList(hist1, hist3);
+
+        // Episodio sin progreso y sin duración/calidad (cero separadores huérfanos)
+        MockItem ep4 = new MockItem("series", "No abandones el equipo", "ep-sq-1-4", true, 1, 4);
+        v.mockList = Arrays.<TvItem>asList(ep1, ep2, ep3, ep4);
+        v.ep = true;
+        v.x = 0;
+        v.seasonFocus = false;
+
+        // Sincronización inmediata al enfocar ep1
+        DetailMeta.syncEpisode(v);
+        assert "T1 · E1".equals(st.epBadgeText);
+        assert "Temporada 1 · Episodio 1 · 50 min · HD".equals(st.epMetaText);
+        assert !st.epTitleLines[0].isEmpty() && !st.epTitleLines[1].isEmpty() : "El título largo debe envolverse en 2 líneas";
+        assert "Visto 40 % · Restan 30 min".equals(st.epProgressText);
+        assert st.epHasProgress && !st.epProgressCompleted && Math.abs(st.epProgressRatio - 0.4f) < 0.01f;
+        assert "1 / 4".equals(st.epCounterText);
+        assert !DetailMeta.syncEpisode(st, v) : "Sin cambios no debe recomputar";
+
+        v.drawnTexts.clear(); textYs.clear(); textColors.clear(); boxColors.clear();
+        DetailMeta.drawEpisodePanel(v);
+        assert v.drawnTexts.contains("T1 · E1");
+        assert v.drawnTexts.contains("Temporada 1 · Episodio 1 · 50 min · HD");
+        assert v.drawnTexts.contains("Visto 40 % · Restan 30 min");
+        assert v.drawnTexts.contains(st.epTitleLines[0]) && v.drawnTexts.contains(st.epTitleLines[1]);
+        assert v.drawnTexts.contains("1 / 4") && v.drawnTexts.contains(DetailMeta.EP_LEGEND);
+        assert boxColors.contains(DetailMeta.EP_TRACK_BG) && boxColors.contains(DetailMeta.RED);
+        assert textYs.contains(692f);
+
+        // Mover foco a ep2 (> 1 hora restante)
+        v.x = 1;
+        DetailMeta.syncEpisode(v);
+        assert "T1 · E2".equals(st.epBadgeText);
+        assert "Temporada 1 · Episodio 2 · 2 h 10 min".equals(st.epMetaText);
+        assert "Visto 50 % · Restan 1 h 5 min".equals(st.epProgressText);
+        assert "2 / 4".equals(st.epCounterText);
+
+        // Mover foco a ep3 (completado vía historial)
+        v.x = 2;
+        DetailMeta.syncEpisode(v);
+        assert "Completado · 100 %".equals(st.epProgressText);
+        assert st.epHasProgress && st.epProgressCompleted && st.epProgressRatio == 1f;
+        v.drawnTexts.clear(); textColors.clear(); boxColors.clear();
+        DetailMeta.drawEpisodePanel(v);
+        assert v.drawnTexts.contains("Completado · 100 %");
+        assert textColors.contains(DetailMeta.RATING_HIGH) && boxColors.contains(DetailMeta.RATING_HIGH);
+
+        // Mover foco a ep4 (sin progreso, sin duración/calidad) + seasonFocus
+        v.x = 3;
+        v.seasonFocus = true;
+        DetailMeta.syncEpisode(v);
+        assert "Temporada 1 · Episodio 4".equals(st.epMetaText);
+        assert !st.epMetaText.endsWith("·");
+        assert "Sin reproducir".equals(st.epProgressText) && !st.epHasProgress;
+        assert st.epSubText.contains("Seleccionando temporada");
+        assert "4 / 4".equals(st.epCounterText);
+
+        // Salir de vista de episodios limpia el estado
+        v.ep = false;
+        DetailMeta.syncEpisode(v);
+        assert st.epBadgeText.isEmpty() && st.epCounterText.isEmpty();
+    }
+
     static void testTmdbSharedCredential() throws Exception {
         MockCtrl ctrl = new MockCtrl();
         MockCinema v = new MockCinema(ctrl);
@@ -3565,6 +3681,7 @@ public class SuiteTv {
         testDetailDrawing();
         testDetailTitle();
         testHeroScrimAndProgress();
+        testEpisodeDetailPanel();
         testTmdbSharedCredential();
         testPanels();
         testModals();
@@ -3592,6 +3709,7 @@ def verify_bytecode(out_dir: Path) -> None:
     logo_draw = javap_detail.split("static boolean drawLogo(", 1)[1].split("\n\n", 1)[0]
     scrim_draw = javap_detail.split("static void drawHeroScrim(", 1)[1].split("\n\n", 1)[0]
     progress_draw = javap_detail.split("static void drawProgress(", 1)[1].split("\n\n", 1)[0]
+    ep_panel_draw = javap_detail.split("static void drawEpisodePanel(", 1)[1].split("\n\n", 1)[0]
     title_descriptor = re.search(r"descriptor: (\S+)", title_draw)[1]
     cinema_detail = cinema_code.split(".method detail()V", 1)[1].split(".end method", 1)[0]
     assert f"Lcom/xupertv/plus/tv/DetailMeta;->drawTitle{title_descriptor}" in cinema_detail
@@ -3600,14 +3718,16 @@ def verify_bytecode(out_dir: Path) -> None:
     descriptor = re.search(r"descriptor: (\S+)", detail_draw)[1]
     episode_block, detail_block = cinema_detail.split("\n    :cond_a\n", 1)
     assert "if-eqz v1, :cond_a" in episode_block
+    assert "Lcom/xupertv/plus/tv/DetailMeta;->drawEpisodePanel(Lcom/xupertv/plus/tv/Cinema;)V" in episode_block
+    assert "Lcom/xupertv/plus/tv/DetailMeta;->syncEpisode(Lcom/xupertv/plus/tv/Cinema;)V" in cinema_code
     assert f"Lcom/xupertv/plus/tv/DetailMeta;->draw{descriptor}" in detail_block
     assert "Cinema;->plot(" not in cinema_detail
     assert "Lcom/xupertv/plus/tv/DetailMeta;->drawProgress(Lcom/xupertv/plus/tv/Cinema;Lcom/xupertv/plus/tv/TvItem;)V" in detail_block
     assert "mul-int/lit8 v2, v7, 0x32" in detail_block and "add-int/lit16 v3, v2, 0x13e" in detail_block
     assert "const/high16 v3, 0x44090000" in detail_block and "const/16 v9, 0x235" in detail_block
-    for body in (detail_draw, detail_draw_state, plot_draw, title_draw, logo_draw, scrim_draw, progress_draw):
+    for body in (detail_draw, detail_draw_state, plot_draw, title_draw, logo_draw, scrim_draw, progress_draw, ep_panel_draw):
         assert not re.search(r"^\s*\d+:\s+(?:new|newarray|anewarray|multianewarray)\b", body, re.M), body
-        assert not re.search(r"//.*(?:rebuild|resolve|prefetch|cachedSummary|formatRemaining|findResume)", body), body
+        assert not re.search(r"//.*(?:rebuild|resolve|prefetch|cachedSummary|formatRemaining|findResume|resolveEpisode|syncEpisode)", body), body
     cinema_refs = set(re.findall(r"com/xupertv/plus/tv/Cinema\.([\w$]+):([^\s]+)", javap_panels))
     assert len(cinema_refs) >= 25
     for name, desc in cinema_refs:
@@ -3708,6 +3828,7 @@ def verify_bytecode(out_dir: Path) -> None:
     for mname in (
         "static void drawHeroScrim(com.xupertv.plus.tv.Cinema, int);",
         "static void drawProgress(com.xupertv.plus.tv.Cinema, com.xupertv.plus.tv.TvItem);",
+        "static void drawEpisodePanel(com.xupertv.plus.tv.Cinema);",
         "static void drawTitle(com.xupertv.plus.tv.Cinema, com.xupertv.plus.tv.TvItem, org.json.JSONObject);",
         "private static boolean drawLogo(com.xupertv.plus.tv.Cinema, android.graphics.Bitmap);",
         "static void draw(com.xupertv.plus.tv.Cinema, com.xupertv.plus.tv.TvItem);",

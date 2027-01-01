@@ -477,6 +477,9 @@ public final class Panels {
                 det==null?null:DetailMeta.findResume(det,c.history()))){
             v.invalidate();
         }
+        if(DetailMeta.syncEpisode(detailMeta,v)){
+            v.invalidate();
+        }
         if(id.isEmpty()&&!v.paused&&!detailMeta.logoUrl.isEmpty())PosterLoader.requestTitleLogo(v,detailMeta.logoUrl);
         String rawModal=c.getTrailerId().isEmpty()?c.getModal():"";
         if(!rawModal.isEmpty()&&Modals.handles(rawModal)){
